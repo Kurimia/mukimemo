@@ -621,7 +621,7 @@ function quickAddView() {
       <h1>外食・その他</h1>
     </div>
     <label class="step" for="qtext"><i>1</i>食べたものを入力</label>
-    <textarea id="qtext" rows="2" data-q="text" placeholder="例：なか卯 親子丼大盛り＋はいからうどん小" style="height:80px">${esc(q.text)}</textarea>
+    <textarea id="qtext" rows="2" data-q="text" placeholder="例：なか卯 親子丼大盛り＋はいからうどん小（空のままなら写真で聞けます）" style="height:80px">${esc(q.text)}</textarea>
     <button class="btn softbtn sm" data-act="askFood" style="height:52px">${IC.chat(22)}Claudeに聞く</button>
     <div class="step" style="margin-top:14px"><i>2</i><span style="flex:1">Claudeが調べたカロリー・PFCを入力</span>
       <button data-act="pasteNums" class="acc" style="display:flex;align-items:center;gap:4px;font-size:13px;font-weight:700;min-height:44px">${IC.paste()}貼り付け</button></div>
@@ -1635,6 +1635,11 @@ function buildAsk(who) {
         { label: 'おすすめの食事メニュー', q: morning ? '前日の振り返りと、今日の食事プランを提案して。' : '今日の残りの食事で、目標に近づくおすすめメニューを教えて。' },
         { label: '今日の食事の評価', q: '今日の食事を評価して。よかった点と、次に気をつけるとよい点を短く教えて。' },
         { label: '外食・コンビニで選ぶなら？', q: 'これから外食かコンビニで食べるなら、目標に合うおすすめを具体的に教えて。' },
+        {
+          label: '写真から推定してほしい',
+          note: 'チャットを開いたら、食事の写真を添付してから送ってね。写真は何枚でも大丈夫です',
+          q: '添付した写真の食事を、写真からがんばって読み取って、カロリーとPFCを推定して。\n・写っている料理を1品ずつ書き出して、それぞれの量の目安と数値を出して\n・お店のメニュー表やレシート、パッケージが写っていたら、そこに書いてある名前や数値を優先して\n・油やソース、ご飯の量など見えにくいところは、ふつうの量で考えて、どう考えたかを短く書いて\n・写真が何枚かあるときは、全部まとめて1回の食事として計算して\n・写真がないときは、下に書いたものから推定して\n最後に、この食事を足した今日の合計と、残りの食事のアドバイスをひとことください。\nいちばん最後の行には、この食事の合計だけを「kcal: ○ / P: ○ / F: ○ / C: ○」の形で、数字だけ書いて。\n\nいつの食事か・補足：【朝/昼/夜/間食、わかることがあれば】',
+        },
       ],
     };
   }
@@ -1669,6 +1674,7 @@ function buildAsk(who) {
   };
 }
 const chatUrl = (who) => (S.settings.chatUrl || {})[who] || '';
+const askNote = (a) => (a.topics ? a.topics[a.sel].note : a.note) || '';
 const askText = (a) => (a.topics ? `${a.base}\n\n${a.topics[a.sel].q}` : a.text);
 
 function askView() {
@@ -1686,6 +1692,7 @@ function askView() {
     </div>` : ''}
     <p class="sub" style="font-size:12px;line-height:1.6">${esc(a.desc)}</p>
     <div class="pre">${esc(askText(a))}</div>
+    ${askNote(a) ? `<p class="ask-note">📷 ${esc(askNote(a))}</p>` : ''}
     ${chatUrl(a.who)
       ? `<button class="btn" data-act="goClaude" data-same="1">いつものチャットで聞く</button>
          <p class="sub" style="font-size:12px;text-align:center;margin-top:-6px">相談文をコピーしてチャットを開きます。入力欄に貼り付けて送ってね</p>
@@ -1795,7 +1802,11 @@ const A = {
   removeItem(d) { const day = dayMeals(U.date); day[U.slot].splice(Number(d.i), 1); save(); render(); },
   askFood() {
     const q = U.quick;
-    if (!q.text.trim()) { toast('食べたものを入力してね'); return; }
+    if (!q.text.trim()) {
+      // 文字が空のときは、写真から推定してもらう
+      U.ask = { who: 'meal', desc: '写真から推定してもらう相談文をコピーして、Claudeを開きます', note: 'チャットを開いたら、食事の写真を添付してから送ってね。写真は何枚でも大丈夫です', text: `${persona('meal')}\n\n添付した写真の食事を、写真からがんばって読み取って、カロリーとPFCを推定してください。\n・写っている料理を1品ずつ書き出して、それぞれの量の目安と数値を出して\n・お店のメニュー表やレシート、パッケージが写っていたら、そこに書いてある名前や数値を優先して\n・油やソース、ご飯の量など見えにくいところは、ふつうの量で考えて、どう考えたかを短く書いて\n・写真が何枚かあるときは、全部まとめて1回の食事として計算して\nいちばん最後の行には、合計だけを「kcal: ○ / P: ○ / F: ○ / C: ○」の形で、数字だけ書いてください。` };
+      render(); return;
+    }
     U.ask = { who: 'meal', desc: '食べたものをコピーして、Claudeを開きます', text: `${persona('meal')}\n\n次の食事のカロリーとPFCを推定してください。最後の行に「kcal: ○ / P: ○ / F: ○ / C: ○」の形で数字だけを書いてください。\n\n食べたもの：${q.text.trim()}` };
     render();
   },
@@ -2126,7 +2137,8 @@ const A = {
       const t = askText(a).replace(persona(a.who) + '\n\n', '');
       copyText(t);
       render();
-      toast(isRobot() ? '相談文をコピーしました。チャットに貼り付けて送ってください' : '相談文をコピーしたよ。チャットに貼り付けて送ってね');
+      const photo = askNote(a);
+      toast(isRobot() ? `相談文をコピーしました。チャットに貼り付け${photo ? '、写真を添付して' : 'て'}送ってください` : `相談文をコピーしたよ。チャットに貼り付け${photo ? '、写真を添付して' : 'て'}送ってね`);
       const w = window.open(chatUrl(a.who), '_blank');
       if (!w) location.href = chatUrl(a.who);
       return;

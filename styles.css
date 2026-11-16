@@ -534,3 +534,4 @@ details.othersets[open] summary::after { content: '▴'; }
 .fresh .tt-chars, .fresh .tt-robots { animation: ttPop 1.05s cubic-bezier(.2, 1.5, .4, 1) .35s both, ttBreath 4.2s ease-in-out 1.4s infinite; }
 @keyframes ttBreath { 0%, 100% { transform: scale(1) translateY(0); } 50% { transform: scale(1.012) translateY(-3px); } }
 @media (prefers-reduced-motion: reduce) { .tt-chars, .tt-robots { animation: none !important; } }
+.ask-note{font-size:13px;font-weight:700;line-height:1.6;color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent);border-radius:12px;padding:8px 12px;margin:0}
