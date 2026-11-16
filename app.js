@@ -47,6 +47,7 @@ function toast(msg) {
 /* ================= 描画 ================= */
 function pageTab() {
   if (['workout', 'done'].includes(U.page)) return 'train';
+  if (U.page === 'menuEdit') return U.meBack === 'settings' ? 'record' : 'train';
   if (['photos', 'settings', 'progress'].includes(U.page)) return 'record';
   return 'meal';
 }
@@ -55,7 +56,7 @@ let _lastView = '';
 function focusKey() {
   const el = document.activeElement;
   if (!el || !/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return null;
-  const k = ['q', 'em', 'es', 'set', 'ed'].find((x) => el.dataset[x] != null);
+  const k = ['q', 'em', 'es', 'set', 'ed', 'me', 'mx'].find((x) => el.dataset[x] != null);
   if (!k) return null;
   let sel = null;
   try { sel = [el.selectionStart, el.selectionEnd]; } catch (e) { /* 数値入力などは取れない */ }
@@ -740,6 +741,7 @@ function trainView() {
         <span class="num" style="width:52px;height:52px;border-radius:16px;background:var(--accent);color:var(--onAccent);font-size:26px;font-weight:800;display:flex;align-items:center;justify-content:center;flex-shrink:0">${menu.no}</span>
         <div style="flex:1"><h2 style="font-size:24px;font-weight:700;line-height:1.2">${menu.name}</h2>
         <p class="sub" style="font-size:13px;margin-top:4px"><b class="num" style="color:var(--text)">${menu.items.length}</b>種目・約<b class="num" style="color:var(--text)">${Math.round(mins / 5) * 5}</b>分</p></div>
+        ${canSort ? `<button class="pill" data-act="openMenuEdit" data-back="train" style="flex:none">編集</button>` : ''}
       </div>
       <button class="btn" data-act="startWorkout">${IC.play()}${S.active ? 'つづきから' : 'スタート'}</button>
     </section>
@@ -1405,7 +1407,7 @@ function progressChart(data, key, unit, H, asBars) {
 }
 
 function progressView() {
-  const ids = MENUS.flatMap((m) => m.items.map((it) => it[0])).filter((v, i, a) => a.indexOf(v) === i);
+  const ids = [...menuVersions().slice().reverse().flatMap((v) => v.menus.flatMap((m) => m.items.map((it) => it[0]))), ...S.workouts.flatMap((w) => w.exercises.map((x) => x.exId))].filter((v, i, a) => EXERCISES[v] && a.indexOf(v) === i);
   const withData = ids.filter((id) => exSessions(id).length);
   const exId = U.progEx && withData.includes(U.progEx) ? U.progEx : withData[0];
   const head = `<div class="head" style="justify-content:flex-start"><button class="iconbtn" data-act="closePage" aria-label="戻る" style="margin-left:-10px">${IC.chevL(24)}</button><h1>種目の推移</h1></div>`;
@@ -1473,6 +1475,7 @@ function settingsView() {
       <button class="round" style="width:40px;height:40px;background:var(--mute)" data-act="restSet" data-d="-15" aria-label="15秒短く">${IC.minus(18)}</button>
       <b class="num" style="font-size:18px;min-width:52px;text-align:center">${st.rest}<span class="sub" style="font-size:12px;font-weight:500">秒</span></b>
       <button class="round" style="width:40px;height:40px;background:var(--mute)" data-act="restSet" data-d="15" aria-label="15秒長く">${IC.plus(18)}</button></div></div>
+    <div class="list" style="margin-top:8px"><a href="#" data-act="openMenuEdit" data-back="settings"><span style="flex:1;font-size:15px">トレーニングメニューの編集<span class="sub" style="display:block;font-size:11px">${esc(currentVersion().date ? mdLabel(currentVersion().date).md + 'に作ったメニュー' : '最初のメニュー')}・過去のメニューも保存</span></span><span class="sub">${IC.chevR()}</span></a></div>
     <h2 class="sectitle">休憩が終わったときの音</h2>
     <div class="seg" role="group" aria-label="休憩が終わったときの音">${[['mix', '鳴らす'], ['loud', 'マナーでも'], ['off', '鳴らさない']].map(([v, l]) => `<button data-act="soundMode" data-v="${v}" aria-pressed="${(st.sound || 'mix') === v}">${l}</button>`).join('')}</div>
     <p class="sub" style="font-size:12px;line-height:1.6;margin-top:-4px">${(st.sound || 'mix') === 'loud' ? 'マナーモードでも鳴ります。音楽や動画を再生中は、音が鳴るときに止まります。' : (st.sound || 'mix') === 'off' ? '音は鳴りません。' : '音楽や動画を止めずに、重ねて鳴ります。マナーモードのときは鳴りません。'}</p>
@@ -1494,6 +1497,130 @@ function settingsView() {
     </div>
     <p class="sub" style="font-size:12px;line-height:1.6;margin-top:4px">記録と写真はこのiPhoneの中だけに保存されます。機種変更の前や月に1回くらい、バックアップを書き出しておくと安心です。</p>
   </div></div>`;
+}
+
+/* ---------- トレーニングメニューの編集（作った日ごとに版を残す） ---------- */
+const KIND_LABEL = { barbell: 'バーベル', dumbbell: 'ダンベル', machine: 'マシン', bodyweight: '自重' };
+function menuEditView() {
+  const me = U.menuEdit;
+  const m = me.menus[me.tab];
+  const tabs = me.menus.map((x, i) => `<button data-act="meTab" data-i="${i}" aria-pressed="${i === me.tab}" style="font-size:12px">${esc(x.name || '（名前なし）')}</button>`).join('');
+  const rows = m.items.map((it, i) => {
+    const e = EXERCISES[it[0]];
+    const bw = e.kind === 'bodyweight';
+    return `<div class="me-row">
+      <div class="me-top"><span class="ico">${partIcon(e.part, 26)}</span>
+        <span class="me-name"><b>${esc(e.name)}</b><small class="sub">${PART_LABEL[e.part] || ''}・${KIND_LABEL[e.kind] || ''}${e.custom ? '・追加した種目' : ''}</small></span>
+        <button class="iconbtn" data-act="meMove" data-i="${i}" data-d="-1" ${i === 0 ? 'disabled' : ''} aria-label="${esc(e.name)}を上へ">${IC.up(18)}</button>
+        <button class="iconbtn" data-act="meMove" data-i="${i}" data-d="1" ${i === m.items.length - 1 ? 'disabled' : ''} aria-label="${esc(e.name)}を下へ">${IC.down(18)}</button>
+        <button class="iconbtn" data-act="meDel" data-i="${i}" aria-label="${esc(e.name)}を外す">${IC.close(18)}</button></div>
+      <div class="me-nums">
+        <label><input class="num" type="number" inputmode="numeric" data-me="${i}:1" value="${it[1]}" aria-label="${esc(e.name)}のセット数"><span>セット</span></label>
+        <label><input class="num" type="number" inputmode="numeric" data-me="${i}:2" value="${it[2] || ''}" placeholder="${bw ? '限界' : '0'}" aria-label="回数の下限"><span>〜</span><input class="num" type="number" inputmode="numeric" data-me="${i}:3" value="${it[3] || ''}" placeholder="${bw ? '限界' : '0'}" aria-label="回数の上限"><span>回</span></label>
+      </div></div>`;
+  }).join('');
+  const vs = menuVersions();
+  const hist = vs.map((v, i) => [v, i]).reverse().map(([v, i]) => {
+    const cur = i === vs.length - 1;
+    const r = versionRange(i);
+    const n = versionWorkouts(i);
+    const open = me.open === v.id;
+    return `<div class="mv${cur ? ' cur' : ''}">
+      <button class="mv-head" data-act="meOpen" data-id="${v.id}" aria-expanded="${open}">
+        <span style="flex:1;min-width:0"><b style="font-size:15px">${v.date ? mdLabel(v.date).md + 'に作成' : '最初のメニュー'}</b>${cur ? '<span class="mv-badge">今のメニュー</span>' : ''}
+        <span class="sub" style="display:block;font-size:12px;margin-top:2px">${r.from ? mdLabel(r.from).md : 'はじめ'}〜${r.to ? mdLabel(r.to).md : '今'}・トレーニング${n}回${v.memo && v.date ? '・' + esc(v.memo) : ''}</span></span>
+        <span class="sub" style="transform:rotate(${open ? 90 : 0}deg);transition:transform .2s">${IC.chevR()}</span></button>
+      ${open ? `<div class="mv-body">${v.menus.map((mm) => `<p><b>${esc(mm.name)}</b><br>${mm.items.map((it) => `${esc((EXERCISES[it[0]] || { name: '?' }).name)} ${it[1]}×${it[3] ? `${it[2]}-${it[3]}` : '限界'}`).join('<br>')}</p>`).join('')}
+        <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <button data-act="meLoad" data-i="${i}" class="acc" style="display:flex;align-items:center;gap:6px;font-size:14px;font-weight:700;min-height:44px">${IC.paste(18)}${cur ? 'これを編集し直す' : 'このメニューを読み込む'}</button>
+          ${!cur && i > 0 ? `<button data-act="meDelVer" data-i="${i}" class="sub" style="display:flex;align-items:center;gap:6px;font-size:14px;min-height:44px">${IC.trash(18)}削除</button>` : ''}
+        </div></div>` : ''}
+    </div>`;
+  }).join('');
+  return `<div class="page" data-p="menuEdit"><div class="inner">
+    <div class="head" style="justify-content:flex-start"><button class="iconbtn" data-act="closeMenuEdit" aria-label="戻る" style="margin-left:-10px">${IC.chevL(24)}</button><h1>メニューの編集</h1></div>
+    <button class="btn softbtn sm" data-act="mePaste" style="height:52px">${IC.paste(20)}Claudeの提案を貼り付け</button>
+    ${me.pasteBox ? `<div style="display:flex;flex-direction:column;gap:8px"><textarea data-mx="paste" rows="5" placeholder="Claudeの返事をここに貼り付けてください" style="height:130px">${esc(me.pasteText || '')}</textarea><button class="btn sm" data-act="mePasteText">読み込む</button></div>` : ''}
+    <div class="seg" role="group" aria-label="メニュー">${tabs}</div>
+    <div class="field"><label for="me_name">名前</label><input id="me_name" data-me="name" value="${esc(m.name)}" style="font-size:17px;font-weight:700;text-align:right"></div>
+    <h2 class="sectitle">種目<span style="font-weight:500">　自重の「限界」は回数を空欄に</span></h2>
+    ${m.items.length ? `<div class="me-list">${rows}</div>` : '<p class="empty-note">種目がありません</p>'}
+    <button class="btn softbtn sm" data-act="meAddOpen">${IC.plus(18)}種目を追加</button>
+    <div class="field"><label for="me_memo">メモ</label><input id="me_memo" data-me="memo" value="${esc(me.memo)}" placeholder="例：体型写真を見て相談" style="font-size:15px;text-align:right"></div>
+    <p class="sub" style="font-size:12px;line-height:1.6">保存すると、今日の日付で新しいメニューになります。今までのメニューは下の「過去のメニュー」に残り、いつでも読み込めます。トレーニングの記録や重さはそのまま引き継がれます。</p>
+    <h2 class="sectitle" style="margin-top:8px">過去のメニュー</h2>
+    <div class="mv-list">${hist}</div>
+  </div></div>
+  <div class="footer"><button class="btn" data-act="meSave" ${me.dirty ? '' : 'disabled'}>新しいメニューとして保存</button></div>
+  ${me.add ? meAddView() : ''}`;
+}
+function meAddView() {
+  const a = U.menuEdit.add;
+  const used = U.menuEdit.menus[U.menuEdit.tab].items.map((it) => it[0]);
+  const opts = Object.keys(PART_LABEL).map((pt) => {
+    const ids = Object.keys(EXERCISES).filter((id) => EXERCISES[id].part === pt && !used.includes(id));
+    return ids.length ? `<optgroup label="${PART_LABEL[pt]}">${ids.map((id) => `<option value="${id}" ${a.pick === id ? 'selected' : ''}>${esc(EXERCISES[id].name)}</option>`).join('')}</optgroup>` : '';
+  }).join('');
+  const isNew = a.pick === '__new';
+  return `<div class="sheet-scrim" data-act="meAddClose"></div>
+  <section class="sheet" role="dialog" aria-label="種目を追加" style="max-height:82dvh;overflow-y:auto">
+    <div class="grab"></div>
+    <h2 style="font-size:17px">種目を追加</h2>
+    <select data-mx="pick" aria-label="種目" style="height:50px;border:1px solid var(--line);border-radius:12px;padding:0 12px;font-size:16px;background:var(--card);color:var(--text)">
+      <option value="" ${a.pick ? '' : 'selected'}>選んでください</option>${opts}<option value="__new" ${isNew ? 'selected' : ''}>＋ 新しい種目を作る</option></select>
+    ${isNew ? `<div class="field"><label for="mx_name">種目名</label><input id="mx_name" data-mx="name" value="${esc(a.name)}" placeholder="例：ラットプルダウン" style="font-size:16px;font-weight:700;text-align:right"></div>
+      <div class="seg" role="group" aria-label="部位">${Object.entries(PART_LABEL).map(([k, l]) => `<button data-act="meAddSet" data-k="part" data-v="${k}" aria-pressed="${a.part === k}" style="font-size:12px">${l}</button>`).join('')}</div>
+      <div class="seg" role="group" aria-label="種類">${Object.entries(KIND_LABEL).map(([k, l]) => `<button data-act="meAddSet" data-k="kind" data-v="${k}" aria-pressed="${a.kind === k}" style="font-size:12px">${l}</button>`).join('')}</div>
+      ${a.kind !== 'bodyweight' ? `<div class="field"><label for="mx_start">最初の重さ</label><input id="mx_start" class="num" type="number" inputmode="decimal" data-mx="start" value="${esc(a.start)}" placeholder="0" style="font-size:20px;text-align:right"><span class="sub">kg</span></div>` : ''}` : ''}
+    <div class="g2"><button class="btn ghost" data-act="meAddClose">やめる</button><button class="btn" data-act="meAddDo">追加</button></div>
+  </section>`;
+}
+// Claudeの返事から「【上半身A】 種目 / セット / 回数 / 部位 / 種類 / 重さ」を読み取る
+function parseMenuText(raw, menus) {
+  const t = raw.replace(/[０-９．]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0)).replace(/[～〜−–—]/g, '-').replace(/\*\*/g, '');
+  const findMenu = (str) => { const n = normName(str); return menus.findIndex((m) => m.name && n.includes(normName(m.name))); };
+  const out = {};
+  let cur = null;
+  t.split(/\n/).forEach((line0) => {
+    const line = line0.trim();
+    if (!line) return;
+    const sep = /[/／｜|]/.test(line);
+    const h = line.match(/【(.+?)】/) || (!sep && line.length < 30 && line.match(/^#*\s*(.+)$/));
+    if (h && findMenu(h[1]) >= 0) { cur = findMenu(h[1]); out[cur] = []; return; }
+    if (cur == null || !sep) return;
+    const cells = line.replace(/^\s*(?:[-・*•]|\d+[.)．、])\s*/, '').split(/\s*[/／｜|]\s*/).map((x) => x.trim()).filter(Boolean);
+    if (cells.length < 3) return;
+    const sets = parseInt(cells[1], 10);
+    if (!(sets > 0)) return;
+    let repMin = 0, repMax = 0;
+    const rr = cells[2].match(/(\d+)\s*-\s*(\d+)/);
+    if (rr) { repMin = +rr[1]; repMax = +rr[2]; } else if (!/限界/.test(cells[2])) { const r1 = cells[2].match(/\d+/); if (r1) repMin = repMax = +r1[0]; }
+    const name = cells[0].replace(/^[-・*•\s]+/, '');
+    let id = findExByName(name);
+    if (!id) {
+      const pt = cells[3] || '';
+      const part = /胸/.test(pt) ? 'chest' : /肩/.test(pt) ? 'shoulder' : /背/.test(pt) ? 'back' : /腕|二頭|三頭/.test(pt) ? 'arm' : /腹/.test(pt) ? 'abs' : /脚|足|尻|もも|ふくらはぎ/.test(pt) ? 'legs' : 'chest';
+      const kd = cells[4] || '';
+      const kind = /バーベル/.test(kd) ? 'barbell' : /ダンベル/.test(kd) ? 'dumbbell' : /自重/.test(kd) ? 'bodyweight' : 'machine';
+      id = addCustomEx({ name, part, kind, start: parseFloat(cells[5]) });
+    }
+    if (out[cur].some((it) => it[0] === id)) return;
+    if (EXERCISES[id].kind !== 'bodyweight' && !repMax) { repMin = repMin || 8; repMax = repMax || repMin; }
+    out[cur].push([id, sets, repMin, repMax]);
+  });
+  Object.keys(out).forEach((k) => { if (!out[k].length) delete out[k]; });
+  return out;
+}
+function applyMenuPaste(raw) {
+  const me = U.menuEdit;
+  const got = parseMenuText(raw || '', me.menus);
+  const keys = Object.keys(got);
+  if (!keys.length) { toast(R('うまく読み取れなかったわ。【上半身A】のような見出しと「種目 / セット / 回数」の行があるか見てね', '読み取れませんでした。【上半身A】の見出しと「種目 / セット / 回数」の行を確認してください')); return false; }
+  keys.forEach((k) => { me.menus[k].items = got[k]; });
+  me.tab = Number(keys[0]); me.dirty = true; me.pasteBox = false; me.pasteText = '';
+  if (!me.memo) me.memo = 'Claudeと相談';
+  toast(`${keys.map((k) => me.menus[k].name).join('・')}を読み込みました。確認して保存してね`);
+  return true;
 }
 
 function pfcLine(t) {
@@ -1597,6 +1724,7 @@ function pageView() {
     case 'photos': return photosView();
     case 'progress': return progressView();
     case 'settings': return settingsView();
+    case 'menuEdit': return menuEditView();
     case 'myMeals': return myMealsView();
     case 'editSet': return editSetView();
     case 'editFood': return editFoodView();
@@ -1621,6 +1749,13 @@ function totalsText(key) {
   const x = dayTotals(key);
   return `${fmtNum(x.kcal)}kcal・P${Math.round(x.p)}g・F${Math.round(x.f)}g・C${Math.round(x.c)}g`;
 }
+// 今のメニュー（4つとも）
+function menusText() {
+  return MENUS.map((m) => `【${m.name}】\n` + planFor(m).map((p) => `${EXERCISES[p.exId].name} ${EXERCISES[p.exId].kind === 'bodyweight' ? bwLabel(p.weight) : fmtKg(p.weight) + 'kg'} ${p.sets}×${p.repMax ? `${p.repMin}-${p.repMax}` : '限界'}`).join('\n')).join('\n');
+}
+// アプリの「メニューの編集」に貼り付けられる形で書いてもらう
+const MENU_FORMAT = () => `メニューを変えたほうがよければ、最後に、アプリに貼り付けられるように次の形で新しいメニューを書いて（1行に1種目。変えないメニューは書かなくてOK）。\n【${MENUS.map((m) => m.name).join('】【')}】のどれかの見出しのあとに、\n種目名 / セット数 / 回数（例 6-8。自重で限界までなら「限界」）/ 部位（胸・肩・背中・腕・脚・腹筋）/ 種類（バーベル・ダンベル・マシン・自重）/ 最初の重さkg（自重は0）\n例：ベンチプレス / 3 / 6-8 / 胸 / バーベル / 57.5`;
+
 // 相談の内容：記録（共通の前置き）＋ 選んだ相談テーマの質問
 function buildAsk(who) {
   const tab = U.page ? pageTab() : U.tab;
@@ -1656,6 +1791,11 @@ function buildAsk(who) {
         { label: '体重の推移を見てほしい', q: 'この推移を見て、食事やトレーニングで調整すべき点を教えて。' },
         { label: '目標までのペースは大丈夫？', q: '目標体重に対して、今のペースで大丈夫？ 足りない・速すぎるなら、どう調整すればいいか教えて。' },
         { label: '伸び悩んでるときは？', q: '体重やトレーニングの記録が伸び悩んでいる気がする。見直すポイントを優先順に教えて。' },
+        {
+          label: '体型写真からトレーニングを見直したい',
+          note: 'チャットを開いたら、体型の写真（正面・横・後ろなど）を添付してから送ってね',
+          q: `添付した体型写真を見て、トレーニングを見直したい。\n・今の体つきを、部位ごと（胸・肩・背中・腕・脚・お腹）に短く評価して\n・目標の体に近づくために、優先して伸ばしたい部位を順番に教えて\n・下の今のメニューで、変えたほうがいい点（種目・セット数・回数）を教えて\n・写真が何枚かあるときは、全部見て判断して。前の写真もあれば、変化も教えて\n\n【今のメニュー】\n${menusText()}\n\n${MENU_FORMAT()}`,
+        },
       ],
     };
   }
@@ -1670,6 +1810,7 @@ function buildAsk(who) {
       { label: 'トレーニングで意識することは？', q: '今日のメニューで、フォームや意識するポイントを種目ごとに短く教えて。' },
       { label: '筋肉痛があるんだけど…', q: '筋肉痛が残っているんだけど、今日のトレーニングはどうするのがいい？\n痛い部位と程度：【ここに書く】' },
       { label: '器具が埋まってる！代わりの種目は？', q: `器具が埋まっていて「${curEx || '【種目名】'}」ができない。同じ部位を鍛えられる代わりの種目を、重さと回数の目安つきで教えて。` },
+      { label: 'メニューを作り直したい', q: `今のメニューを見直して、新しいメニューを作って。\n\n【今のメニュー】\n${menusText()}\n\n変えたいこと・通える日数など：【ここに書く】\n\n${MENU_FORMAT()}` },
     ],
   };
 }
@@ -2126,6 +2267,86 @@ const A = {
       swapImg(img, src, 'cimg' + motionCls(sel[1], src, next));
     }
   },
+  openMenuEdit(d) {
+    U.meBack = d.back || 'train';
+    const ci = MENUS.indexOf(currentMenu());
+    U.menuEdit = { tab: ci >= 0 ? ci : 0, menus: cloneMenus(MENUS).map((m) => ({ ...m, items: menuItems(m).map((x) => [...x]) })), memo: '', dirty: false, add: null, open: null, pasteBox: false, pasteText: '' };
+    U.page = 'menuEdit'; render(); window.scrollTo(0, 0);
+  },
+  closeMenuEdit() {
+    if (U.menuEdit.dirty && !confirm('保存せずに戻りますか？')) return;
+    U.menuEdit = null;
+    if (U.meBack === 'settings') U.page = 'settings'; else { U.page = null; U.tab = 'train'; }
+    render(); window.scrollTo(0, 0);
+  },
+  meTab(d) { U.menuEdit.tab = Number(d.i); render(); },
+  meMove(d) {
+    const it = U.menuEdit.menus[U.menuEdit.tab].items;
+    const i = Number(d.i), j = i + Number(d.d);
+    if (j < 0 || j >= it.length) return;
+    [it[i], it[j]] = [it[j], it[i]]; U.menuEdit.dirty = true; render();
+  },
+  meDel(d) { U.menuEdit.menus[U.menuEdit.tab].items.splice(Number(d.i), 1); U.menuEdit.dirty = true; render(); },
+  meAddOpen() { U.menuEdit.add = { pick: '', name: '', part: 'chest', kind: 'dumbbell', start: '' }; render(); },
+  meAddClose() { U.menuEdit.add = null; render(); },
+  meAddSet(d) { U.menuEdit.add[d.k] = d.v; render(); },
+  meAddDo() {
+    const me = U.menuEdit, a = me.add;
+    let id = a.pick;
+    if (!id) { toast('種目を選んでね'); return; }
+    if (id === '__new') {
+      if (!a.name.trim()) { toast('種目名を入れてね'); return; }
+      id = findExByName(a.name.trim()) || addCustomEx({ name: a.name.trim(), part: a.part, kind: a.kind, start: a.start });
+    }
+    const m = me.menus[me.tab];
+    if (m.items.some((it) => it[0] === id)) { toast('もう入っている種目です'); return; }
+    const bw = EXERCISES[id].kind === 'bodyweight';
+    m.items.push([id, 3, bw ? 0 : 8, bw ? 0 : 12]);
+    me.add = null; me.dirty = true; render();
+  },
+  async mePaste() {
+    let raw = '';
+    try { raw = await navigator.clipboard.readText(); } catch (e) { /* 読めないときは貼り付け欄を出す */ }
+    if (raw && applyMenuPaste(raw)) return;
+    if (!raw) { U.menuEdit.pasteBox = true; render(); }
+  },
+  mePasteText() { applyMenuPaste(U.menuEdit.pasteText); },
+  meOpen(d) { U.menuEdit.open = U.menuEdit.open === d.id ? null : d.id; render(); },
+  meLoad(d) {
+    const v = menuVersions()[Number(d.i)];
+    U.menuEdit.menus = cloneMenus(v.menus);
+    U.menuEdit.dirty = Number(d.i) !== menuVersions().length - 1;
+    U.menuEdit.memo = v.date ? `${mdLabel(v.date).md}のメニューに戻す` : '最初のメニューに戻す';
+    if (!U.menuEdit.dirty) U.menuEdit.memo = '';
+    render(); window.scrollTo(0, 0);
+    toast(U.menuEdit.dirty ? '読み込みました。保存すると今日からこのメニューになります' : '今のメニューを読み込みました');
+  },
+  meDelVer(d) {
+    if (!confirm('この過去のメニューを削除しますか？（トレーニングの記録は消えません）')) return;
+    menuVersions().splice(Number(d.i), 1); save(); render();
+  },
+  meSave() {
+    const me = U.menuEdit;
+    const bad = me.menus.find((m) => !m.items.length || !m.name.trim());
+    if (bad) { me.tab = me.menus.indexOf(bad); render(); toast(bad.name.trim() ? `${bad.name}に種目を入れてね` : 'メニューの名前を入れてね'); return; }
+    me.menus.forEach((m) => {
+      m.name = m.name.trim();
+      m.items.forEach((it) => {
+        it[1] = Math.max(1, Math.round(it[1]) || 3);
+        if (!it[2] && it[3]) it[2] = it[3];
+        if (!it[3] && it[2]) it[3] = it[2];
+        if (it[2] > it[3]) [it[2], it[3]] = [it[3], it[2]];
+        if (EXERCISES[it[0]].kind !== 'bodyweight' && !it[3]) { it[2] = 8; it[3] = 12; }
+      });
+    });
+    saveMenuVersion(me.menus, me.memo.trim());
+    me.dirty = false;
+    toast(R('新しいメニューにしましたよ、先輩！ 前のメニューもちゃんと残してあります', '新しいメニューを保存しました。前のメニューも残っています'));
+    U.menuEdit = null;
+    if (U.meBack === 'settings') U.page = 'settings'; else { U.page = null; U.tab = 'train'; }
+    U.said = {}; _msgCache = {};
+    render(); window.scrollTo(0, 0);
+  },
   ask(d) { U.ask = buildAsk(d.who); render(); },
   closeAsk() { U.ask = null; render(); },
   askTopic(d) { U.ask.sel = Number(d.i); render(); },
@@ -2214,6 +2435,7 @@ async function handleFile(kind, file) {
       if (data.app !== 'bodyapp' || !data.state) throw new Error('bad');
       if (!confirm('バックアップの内容で、今のデータを置き換える？')) return;
       S = { ...defaultState(), ...data.state };
+      applyMenus();
       await kvSet('state', S);
       await photoClear();
       PHOTOS.forEach((p) => URL.revokeObjectURL(p.url));
@@ -2513,10 +2735,25 @@ function bindEvents() {
     if (el.dataset.q) U.quick[el.dataset.q] = el.type === 'checkbox' ? el.checked : el.value;
     if (el.dataset.em) U.editFood[el.dataset.em] = el.value;
     if (el.dataset.es) U.editSet[el.dataset.es] = el.value;
+    if (el.dataset.me && U.menuEdit) {
+      const me = U.menuEdit, k = el.dataset.me;
+      if (k === 'memo') me.memo = el.value;
+      else {
+        if (k === 'name') me.menus[me.tab].name = el.value;
+        else { const [i, f] = k.split(':').map(Number); me.menus[me.tab].items[i][f] = Number(el.value) || 0; }
+        if (!me.dirty) { me.dirty = true; const b = document.querySelector('[data-act="meSave"]'); if (b) b.disabled = false; }
+      }
+    }
+    if (el.dataset.mx && U.menuEdit) {
+      if (el.dataset.mx === 'paste') U.menuEdit.pasteText = el.value;
+      else if (U.menuEdit.add && el.dataset.mx !== 'pick') U.menuEdit.add[el.dataset.mx] = el.value;
+    }
   });
   root.addEventListener('change', (ev) => {
     const el = ev.target;
     if (el.dataset.q && el.type === 'checkbox') U.quick.save = el.checked;
+    if (el.dataset.mx === 'pick' && U.menuEdit && U.menuEdit.add) { U.menuEdit.add.pick = el.value; render(); }
+    if (el.dataset.me === 'name' && U.menuEdit) render();
     if (el.dataset.chat) {
       if (!S.settings.chatUrl) S.settings.chatUrl = {};
       const v = el.value.trim();

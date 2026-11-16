@@ -100,6 +100,7 @@ async function loadState() {
     S.sets.forEach((s) => { if (s.slot === undefined) { const d = DEFAULT_SETS.find((x) => x.id === s.id); s.slot = d ? d.slot : null; } });
     S.foods.forEach((f) => { if (f.slot === undefined) f.slot = DEFAULT_FOOD_SLOT[f.id] || null; });
   }
+  applyMenus();
 }
 
 /* ---------- マイ食事（単品とセット） ---------- */
@@ -280,6 +281,53 @@ function saveMenuOrder(menuId, exIds) {
   if (!S.menuOrder) S.menuOrder = {};
   S.menuOrder[menuId] = exIds;
 }
+/* ---------- メニューの版（作った日ごとに保存。いちばん新しいものが今のメニュー） ---------- */
+const DEFAULT_MENUS = JSON.parse(JSON.stringify(MENUS));
+const cloneMenus = (ms) => ms.map((m) => ({ id: m.id, no: m.no, name: m.name, items: m.items.map((it) => [...it]) }));
+function menuVersions() {
+  if (!S.menuVersions || !S.menuVersions.length) S.menuVersions = [{ id: 'mv0', date: null, memo: '最初のメニュー', menus: cloneMenus(DEFAULT_MENUS) }];
+  return S.menuVersions;
+}
+const currentVersion = () => menuVersions()[menuVersions().length - 1];
+// 自分で追加した種目と、今の版のメニューをアプリ全体に反映する
+function applyMenus() {
+  Object.assign(EXERCISES, S.customEx || {});
+  MENUS.splice(0, MENUS.length, ...cloneMenus(currentVersion().menus));
+}
+// 新しい版として保存。同じ日に何度か直したときは、その日の版を上書きする
+function saveMenuVersion(menus, memo) {
+  const vs = menuVersions();
+  const last = vs[vs.length - 1];
+  const rec = { id: 'mv' + Date.now(), date: today(), memo: memo || '', menus: cloneMenus(menus) };
+  if (last.date === today() && vs.length > 1) vs[vs.length - 1] = { ...rec, id: last.id };
+  else vs.push(rec);
+  S.menuOrder = {};
+  applyMenus();
+  save();
+}
+// その版を使っていた期間（次の版を作った日の前日まで）
+function versionRange(i) {
+  const vs = menuVersions();
+  const from = vs[i].date;
+  const to = i < vs.length - 1 ? addDays(vs[i + 1].date, -1) : null;
+  return { from, to };
+}
+function versionWorkouts(i) {
+  const { from, to } = versionRange(i);
+  return S.workouts.filter((w) => (!from || w.date >= from) && (!to || w.date <= to)).length;
+}
+function addCustomEx(e) {
+  if (!S.customEx) S.customEx = {};
+  const id = 'cx_' + Date.now() + Math.floor(Math.random() * 1000);
+  const rec = { name: e.name, part: e.part, kind: e.kind, custom: true };
+  if (e.kind !== 'bodyweight') rec.start = Number(e.start) > 0 ? Number(e.start) : (e.kind === 'dumbbell' ? 6 : 20);
+  S.customEx[id] = rec;
+  EXERCISES[id] = rec;
+  return id;
+}
+const normName = (s) => String(s).replace(/[\s　・()（）]/g, '').toLowerCase();
+const findExByName = (name) => Object.keys(EXERCISES).find((id) => normName(EXERCISES[id].name) === normName(name));
+
 function planFor(menu) {
   return menuItems(menu).map(([exId, sets, repMin, repMax]) => {
     const st = exState(exId);
