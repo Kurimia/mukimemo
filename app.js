@@ -141,6 +141,7 @@ function renderBody() {
   if (U.ask) h += askView();
   if (U.linkAsk) h += linkAskView();
   if (U.fx) h += fxPopView();
+  if (U.weigh) h += weighView();
   if (U.title) h += titleView();
   if (U.toast) h += `<div class="toast" role="status">${phrase(U.toast)}</div>`;
   root.innerHTML = h;
@@ -151,10 +152,10 @@ function renderBody() {
 // 画面上部（時計・電池の表示）の色を、いま見えている画面に合わせる
 const TITLE_TOP = '#FC6CBA'; // トップ画面の絵のいちばん上の色
 function syncChrome() {
-  const c = U.title ? TITLE_TOP : (getComputedStyle(document.body).getPropertyValue('--bg').trim() || '#FFFFFF');
+  const c = U.title ? TITLE_TOP : U.weigh ? WEIGH_TOP : (getComputedStyle(document.body).getPropertyValue('--bg').trim() || '#FFFFFF');
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.content = c;
-  document.documentElement.style.backgroundColor = U.title ? TITLE_TOP : '';
+  document.documentElement.style.backgroundColor = U.title ? TITLE_TOP : U.weigh ? WEIGH_TOP : '';
 }
 
 /* ---------- 記録したときの演出（連続日数ボーナス：1週間で7段階） ---------- */
@@ -292,6 +293,39 @@ function preloadChars() {
     if (im.decode) im.decode().catch(() => {});
     _imgKeep.push(im);
   })));
+}
+/* ---------- その日はじめて開いたとき、トップ画面のあとに体重を記録する画面 ---------- */
+const WEIGH_TOP = '#FFE1EF';
+const weighBase = () => U.weightDraft ?? (latestWeight() ? latestWeight().kg : S.settings.baseWeight);
+function weighView() {
+  const w = U.weigh;
+  if (!w.line) {
+    const h = new Date().getHours();
+    w.line = h >= 4 && h < 11
+      ? pick(R(['おはよう♡ 朝いちばんの体重、いっしょに記録しましょ？', 'おはよう！起きてすぐの体重がいちばん正確なのよ。さっそく乗ってみて？', 'おはよう♡ トイレのあと、朝ごはんの前に量るのがおすすめよ'], ['おはようございます。朝の体重を記録しましょう。', '起きてすぐの体重がいちばん正確です。']))
+      : pick(R(['今日の体重、まだだったわね。量れたら教えて？', '今日はじめましてね♡ まずは体重を記録しましょ？'], ['今日の体重がまだです。記録しましょう。']));
+  }
+  const prev = latestWeight();
+  let n = 0; for (let k = addDays(today(), -1); S.weights[k] != null && n < 3650; k = addDays(k, -1)) n++;
+  const ch = isRobot() ? `<span class="wg-bot">${robotSVG('meal')}</span>` : `<img class="wg-char" src="${charSrc('meal', w.line, 'smile')}" alt="管理士">`;
+  return `<div class="weigh-screen" role="dialog" aria-label="今日の体重を記録">
+    <div class="wg-top">
+      <p class="wg-kicker">${new Date().getHours() < 11 ? 'MORNING CHECK' : 'TODAY CHECK'}</p>
+      <h2 class="wg-title">${new Date().getHours() < 11 ? '朝いちばんの体重を記録しよう' : '今日の体重を記録しよう'}</h2>
+    </div>
+    <div class="wg-talk">${ch}<p class="wg-bubble">${phrase(w.line)}</p></div>
+    <div class="wg-card">
+      <div class="wg-meta">${prev ? `<span>前回 <b class="num">${fmt1(prev.kg)}</b>kg</span>` : '<span>はじめての記録</span>'}${n > 0 ? `<span class="wg-streak">${IC.flame(14)}記録すると<b class="num">${n + 1}</b>日連続</span>` : ''}</div>
+      <div class="wg-num">
+        <button class="round" data-act="wgAdj" data-d="-0.1" aria-label="0.1kg減らす">${IC.minus()}</button>
+        <label class="wg-val"><input id="wgInput" class="num" type="text" inputmode="decimal" data-wg="1" value="${fmt1(weighBase())}" aria-label="体重（kg）"><span class="num">kg</span></label>
+        <button class="round" data-act="wgAdj" data-d="0.1" aria-label="0.1kg増やす">${IC.plus(26)}</button>
+      </div>
+      <div class="wg-step"><button data-act="wgAdj" data-d="-1">−1</button><button data-act="wgAdj" data-d="-0.5">−0.5</button><button data-act="wgAdj" data-d="0.5">＋0.5</button><button data-act="wgAdj" data-d="1">＋1</button></div>
+      <button class="btn" data-act="wgSave">${IC.check(22)}記録する</button>
+    </div>
+    <button class="wg-later" data-act="wgLater">あとで記録する</button>
+  </div>`;
 }
 /* ---------- トップ画面（その日はじめて開いたとき・左上のアイコン） ---------- */
 function titleView() {
@@ -2059,7 +2093,14 @@ const A = {
   openTitle() { U.title = { played: false }; render(); },
   closeTitle() {
     const el = document.querySelector('.title-screen');
+    const daily = U.title && U.title.daily;
     U.title = null;
+    // その日はじめてのときで、まだ体重を記録していなければ、体重の画面を出す（トップ画面の下に先に置いておく）
+    if (daily && S.weights[today()] == null && !S.active) {
+      U.weigh = {}; U.weightDraft = null;
+      if (el) el.insertAdjacentHTML('beforebegin', weighView());
+      else { render(); return; }
+    }
     syncChrome();
     if (el) { el.classList.add('out'); setTimeout(() => { el.remove(); }, 380); } else render();
   },
@@ -2085,6 +2126,23 @@ const A = {
   },
   closeDone() { U.page = null; U.tab = 'train'; U.doneRec = null; U.said = {}; render(); },
 
+  wgAdj(d) {
+    const inp = document.getElementById('wgInput');
+    const cur = parseFloat(String(inp ? inp.value : weighBase()).replace(/[０-９．]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)));
+    const v = Math.min(300, Math.max(20, +((Number.isFinite(cur) ? cur : weighBase()) + Number(d.d)).toFixed(1)));
+    U.weightDraft = v;
+    // 画面全体を描き直さずに数字だけ変える（Safariで絵が一瞬消えないように）
+    if (inp) inp.value = fmt1(v); else render();
+  },
+  wgSave() {
+    const inp = document.getElementById('wgInput');
+    const v = parseFloat(String(inp ? inp.value : '').replace(/[０-９．]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)));
+    if (!(v >= 20 && v <= 300)) { toast(R('体重の数字を確かめてね', '体重の数値を確認してください')); return; }
+    U.weightDraft = +v.toFixed(1);
+    U.weigh = null;
+    A.saveWeight();
+  },
+  wgLater() { U.weigh = null; U.weightDraft = null; render(); },
   wAdj(d) {
     const base = U.weightDraft ?? S.weights[today()] ?? (latestWeight() ? latestWeight().kg : S.settings.baseWeight);
     U.weightDraft = +(base + Number(d.d)).toFixed(1);
@@ -2813,7 +2871,7 @@ function bindEvents() {
   try {
     await loadState();
     preloadChars();
-    if (S.lastTitle !== today()) { U.title = { played: false }; S.lastTitle = today(); save(); }
+    if (S.lastTitle !== today()) { U.title = { played: false, daily: true }; S.lastTitle = today(); save(); }
     // データを消されにくくする（iPhoneの容量が少なくなったときなど）
     try { if (navigator.storage && navigator.storage.persist && !(await navigator.storage.persisted())) await navigator.storage.persist(); } catch (e) { /* 対応していなくてもOK */ }
     const ps = await photoAll();
