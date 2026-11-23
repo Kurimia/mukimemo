@@ -141,6 +141,7 @@ function renderBody() {
   if (U.ask) h += askView();
   if (U.linkAsk) h += linkAskView();
   if (U.fx) h += fxPopView();
+  if (U.st) h += stretchView();
   if (U.weigh) h += weighView();
   if (U.title) h += titleView();
   if (U.toast) h += `<div class="toast" role="status">${phrase(U.toast)}</div>`;
@@ -152,12 +153,20 @@ function renderBody() {
 // 画面上部（時計・電池の表示）の色を、いま見えている画面に合わせる
 const TITLE_TOP = '#FC6CBA'; // トップ画面の絵のいちばん上の色
 function syncChrome() {
-  const c = U.title ? TITLE_TOP : U.weigh ? WEIGH_TOP : (getComputedStyle(document.body).getPropertyValue('--bg').trim() || '#FFFFFF');
+  const c = U.title ? TITLE_TOP : (U.weigh || U.st) ? WEIGH_TOP : (getComputedStyle(document.body).getPropertyValue('--bg').trim() || '#FFFFFF');
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.content = c;
-  document.documentElement.style.backgroundColor = U.title ? TITLE_TOP : U.weigh ? WEIGH_TOP : '';
+  document.documentElement.style.backgroundColor = U.title ? TITLE_TOP : (U.weigh || U.st) ? WEIGH_TOP : '';
 }
 
+// 体重のお祝いが終わったら、朝ストレッチへ
+function afterFx() {
+  if (!U.stPending) return false;
+  U.stPending = false;
+  if (!stretchDue()) return false;
+  openStretch();
+  return true;
+}
 /* ---------- 記録したときの演出（連続日数ボーナス：1週間で7段階） ---------- */
 let _fxTimer = null;
 function celebrate(kind, first) {
@@ -170,7 +179,7 @@ function celebrate(kind, first) {
     U.fx = { kind, small: true };
   }
   clearTimeout(_fxTimer);
-  _fxTimer = setTimeout(() => { U.fx = null; const el = document.querySelector('.fxpop'); if (el) el.remove(); }, first ? 2400 + U.fx.lvl * 380 : 1300);
+  _fxTimer = setTimeout(() => { U.fx = null; const el = document.querySelector('.fxpop'); if (el) el.remove(); afterFx(); }, first ? 2400 + U.fx.lvl * 380 : 1300);
 }
 function fxPopView() {
   const f = U.fx;
@@ -294,6 +303,235 @@ function preloadChars() {
     _imgKeep.push(im);
   })));
 }
+/* ---------- 朝ストレッチ（タイマーで数える・とにかく褒める） ---------- */
+const SL = () => (isRobot() ? ROBOT_STRETCH_LINES : STRETCH_LINES);
+const stretchStreak = () => streakOf((k) => S.stretchLog && S.stretchLog[k]);
+// 昨日までの連続日数（今日まだなら、今日やると何日目か出すため）
+function stretchStreakBefore() { let n = 0; for (let k = addDays(today(), -1); S.stretchLog && S.stretchLog[k] && n < 3650; k = addDays(k, -1)) n++; return n; }
+const stretchDoneToday = () => !!(S.stretchLog && S.stretchLog[today()]);
+function stretchDue() {
+  const h = new Date().getHours();
+  return S.settings.morningStretch !== false && !S.active && !stretchDoneToday() && h >= 4 && h < 12;
+}
+function stretchDetail(ex) {
+  if (ex.hold) return `${ex.sets}セット・${ex.side ? '左右' : ''}${ex.hold}秒`;
+  const keep = ex.rep.find((r) => r.count);
+  return `${ex.sets}セット・${ex.alt ? '左右' : ''}${ex.reps}回${keep ? `（${keep.d}秒キープ）` : ''}`;
+}
+function buildStretchSegs() {
+  const segs = [{ type: 'ready', ei: 0, dur: 5 }];
+  STRETCHES.forEach((ex, ei) => {
+    if (ei > 0) segs.push({ type: 'gap', ei, dur: STRETCH_GAP });
+    for (let s = 0; s < ex.sets; s++) {
+      if (ex.hold) {
+        (ex.side ? [0, 1] : [null]).forEach((sd, k) => {
+          if (k > 0) segs.push({ type: 'switch', ei, set: s, side: sd, dur: 5 });
+          segs.push({ type: 'hold', ei, set: s, side: sd, dur: ex.hold, work: true });
+        });
+      } else {
+        const moveDur = ex.rep.reduce((a, r) => a + r.d, 0);
+        const moves = ex.alt ? ex.reps * 2 : ex.reps;
+        segs.push({ type: 'reps', ei, set: s, moves, moveDur, dur: moves * moveDur, work: true });
+      }
+      if (s < ex.sets - 1 && ex.rest) segs.push({ type: 'rest', ei, set: s + 1, dur: ex.rest });
+    }
+  });
+  let acc = 0;
+  segs.forEach((g) => { g.at = acc; acc += g.dur; });
+  segs.total = acc;
+  return segs;
+}
+const stretchMinutes = () => Math.max(1, Math.round(buildStretchSegs().total / 60));
+
+let _stTimer = null;
+function openStretch() {
+  U.st = { phase: 'intro', line: pick(SL().intro) };
+  render();
+}
+function stretchEntry() {
+  if (S.active) return '';
+  const done = stretchDoneToday();
+  const n = done ? stretchStreak() : stretchStreakBefore();
+  return `<button class="st-entry${done ? ' done' : ''}" data-act="openStretch">
+    <span class="st-entry-ico">${done ? IC.check(20) : IC.flame(20)}</span>
+    <span style="flex:1;min-width:0;text-align:left"><b>朝ストレッチ</b><small>${done ? `今日は完了！${n > 1 ? `　${n}日連続` : ''}` : `約${stretchMinutes()}分・${STRETCHES.length}種目${n ? `　今日やると${n + 1}日連続` : ''}`}</small></span>
+    <span class="sub">${IC.chevR()}</span></button>`;
+}
+function stretchView() {
+  const st = U.st;
+  if (st.phase === 'intro') return stretchIntroView();
+  if (st.phase === 'done') return stretchDoneView();
+  return stretchRunView();
+}
+function stretchIntroView() {
+  const st = U.st;
+  const before = stretchStreakBefore();
+  const done = stretchDoneToday();
+  const ch = isRobot() ? `<span class="st-bot">${robotSVG('trainer')}</span>` : `<img class="st-introchar" src="${charSrc('trainer', st.line, 'grin')}" alt="トレーナー">`;
+  return `<div class="stretch-screen intro" role="dialog" aria-label="朝ストレッチ">
+    <div class="st-top"><p class="st-kicker">MORNING STRETCH</p><h2 class="st-title">朝ストレッチ</h2>
+      <p class="st-sub">約<b class="num">${stretchMinutes()}</b>分・<b class="num">${STRETCHES.length}</b>種目・タイマーで一緒に数えます</p>
+      ${done ? `<span class="st-streak">${IC.check(14)}今日はもう完了！</span>` : before > 0 ? `<span class="st-streak">${IC.flame(14)}今日やると<b class="num">${before + 1}</b>日連続</span>` : ''}</div>
+    <div class="st-talk">${ch}<p class="st-bubble">${phrase(st.line)}</p></div>
+    <ol class="st-list">${STRETCHES.map((ex, i) => `<li><span class="st-no num">${i + 1}</span><span class="st-li"><b>${esc(ex.name)}</b><small>${stretchDetail(ex)}</small></span></li>`).join('')}</ol>
+    <button class="btn" data-act="stStart">${IC.play()}はじめる</button>
+    <button class="st-later" data-act="stSkip">${done ? 'とじる' : '今日はスキップ'}</button>
+  </div>`;
+}
+function stretchRunView() {
+  const st = U.st;
+  const ch = isRobot() ? `<span class="st-bot sm">${robotSVG('trainer')}</span>` : `<img id="stImg" class="st-cimg" src="${charSrc('trainer', st.line, 'grin')}" alt="">`;
+  return `<div class="stretch-screen run" role="dialog" aria-label="朝ストレッチ 実施中">
+    <div class="st-bar" aria-hidden="true"><i id="stProg"></i></div>
+    <div class="st-head"><span id="stStep" class="st-step num"></span><button class="st-quit" data-act="stQuit">おわる</button></div>
+    <div class="st-now"><h2 id="stName"></h2><p id="stSet"></p></div>
+    <div class="st-ring">
+      <svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="88" class="st-trk"/><circle id="stArc" cx="100" cy="100" r="88" class="st-arc" transform="rotate(-90 100 100)"/></svg>
+      <div class="st-center"><span id="stCue" class="st-cue"></span><b id="stBig" class="num"></b><span id="stUnit" class="st-unit"></span></div>
+      <div id="stFx" class="st-fxbox"></div>
+    </div>
+    <p id="stHow" class="st-how"></p>
+    <div class="st-ctrl">
+      <button class="st-cbtn" data-act="stPause" id="stPauseBtn">${IC.pause(22)}<span>一時停止</span></button>
+      <button class="st-cbtn" data-act="stNext">${IC.chevR(22)}<span>次へ</span></button>
+    </div>
+    <div class="st-talk run">${ch}<p id="stLine" class="st-bubble">${phrase(st.line)}</p></div>
+  </div>`;
+}
+function stretchDoneView() {
+  const st = U.st;
+  const n = stretchStreak();
+  const lvl = n ? ((n - 1) % 7) + 1 : 0;
+  const full = st.full;
+  const fx = st.played ? '' : fxLayer(full
+    ? { fall: [40, 48, 56, 64, 72, 84, 110][Math.max(0, lvl - 1)], burst: 80, rays: true, ring: 3, flash: false, y: '30%', seed: 7, fallRepeat: lvl >= 7 ? 3 : 2 }
+    : { burst: 40, ring: 2, y: '30%', seed: 3 });
+  const shake = st.played ? '' : full ? (lvl >= 5 ? ' shake-l' : ' shake-m') : ' shake-s';
+  st.played = true;
+  const say = st.say || (st.say = full ? pick(SL().final) : pick(SL().partial));
+  const sayMeal = st.sayMeal || (st.sayMeal = pick(SL().finalMeal));
+  const streakLine = lvl > 1 ? SL().streak[lvl - 1] : '';
+  const week = Array.from({ length: 7 }, (_, i) => addDays(today(), i - 6)).map((k) => `<span class="st-day${S.stretchLog && S.stretchLog[k] ? ' on' : ''}${k === today() ? ' now' : ''}"><i>${S.stretchLog && S.stretchLog[k] ? IC.check(14) : ''}</i><small>${'日月火水木金土'[new Date(k + 'T00:00').getDay()]}</small></span>`).join('');
+  const face = (who, line, expr) => (isRobot() ? `<span class="st-face bot">${robotSVG(who)}</span>` : `<span class="st-face"><img src="${charSrc(who, line, expr)}" alt=""></span>`);
+  return `<div class="stretch-screen done${shake}" role="dialog" aria-label="朝ストレッチ おわり">
+    <div class="st-fxall">${fx}</div>
+    <div class="st-top"><p class="st-kicker">MORNING STRETCH</p>
+      <h2 class="st-done-title">${full ? 'コンプリート！' : 'ナイストライ！'}</h2>
+      <p class="st-sub">${full ? `${STRETCHES.length}種目ぜんぶできました` : st.n ? `${st.n}種目できました` : '体を動かせました'}${st.secs ? `・<b class="num">${Math.max(1, Math.round(st.secs / 60))}</b>分` : ''}</p></div>
+    ${n ? `<div class="st-medal"><b class="num">${n}</b><span>日連続</span></div>` : ''}
+    <div class="st-week" aria-label="この1週間">${week}</div>
+    <div class="st-praise">
+      <div class="st-say">${face('trainer', say, full ? 'kyunkyun' : 'smile')}<p>${phrase(say)}${streakLine ? `<br><b>${phrase(streakLine)}</b>` : ''}</p></div>
+      ${full ? `<div class="st-say r"><p>${phrase(sayMeal)}</p>${face('meal', sayMeal, 'love')}</div>` : ''}
+    </div>
+    <button class="btn" data-act="stClose">今日もいい一日にする！</button>
+  </div>`;
+}
+function stSetLine(line, expr) {
+  const st = U.st;
+  if (!st || line === st.line) return;
+  st.line = line;
+  const el = document.getElementById('stLine');
+  if (el) { el.innerHTML = phrase(line); el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); }
+  const img = document.getElementById('stImg');
+  if (img) swapImg(img, charSrc('trainer', line, expr || 'smile'), 'st-cimg mv-hop');
+}
+function stBurst(big) {
+  const box = document.getElementById('stFx');
+  if (!box) return;
+  box.innerHTML = fxLayer(big ? { burst: 46, ring: 2, y: '50%', seed: Math.floor(Math.random() * 9) + 1 } : { burst: 22, ring: 1, y: '50%', seed: Math.floor(Math.random() * 9) + 1 });
+  const ring = document.querySelector('.st-ring');
+  if (ring) { ring.classList.remove('boing'); void ring.offsetWidth; ring.classList.add('boing'); }
+  if (navigator.vibrate) navigator.vibrate(big ? [60, 40, 60] : 30);
+}
+function stPaint() {
+  const st = U.st;
+  if (!st || st.phase !== 'run') return;
+  const seg = st.segs[st.i];
+  const now = st.paused ? st.pausedAt : Date.now();
+  const el = Math.min(seg.dur, Math.max(0, (now - st.t0) / 1000));
+  const ex = STRETCHES[seg.ei];
+  const rem = Math.ceil(seg.dur - el - 0.001);
+  const set = (id, v, html) => { const e = document.getElementById(id); if (e) { if (html) { if (e.innerHTML !== v) e.innerHTML = v; } else if (e.textContent !== v) e.textContent = v; } };
+  let name = ex.name, sub = '', cue = '', big = '', unit = '', how = ex.how;
+  const sideTxt = (sd) => (sd == null || !ex.sideLabel ? '' : ex.sideLabel[sd]);
+  if (seg.type === 'ready') { cue = 'はじめます'; big = String(rem); unit = '秒'; sub = `セット 1/${ex.sets}`; }
+  else if (seg.type === 'gap') { cue = '次の種目'; big = String(rem); unit = '秒'; sub = `準備してね・${stretchDetail(ex)}`; }
+  else if (seg.type === 'rest') { cue = 'ひと休み'; big = String(rem); unit = '秒'; sub = `次：セット ${seg.set + 1}/${ex.sets}`; }
+  else if (seg.type === 'switch') { cue = '反対側へ'; big = String(rem); unit = '秒'; sub = sideTxt(seg.side); }
+  else if (seg.type === 'hold') { cue = 'キープ'; big = String(rem); unit = '秒'; sub = `${ex.sets > 1 ? `セット ${seg.set + 1}/${ex.sets}・` : ''}${sideTxt(seg.side)}`; }
+  else {
+    const mi = Math.min(seg.moves - 1, Math.floor(el / seg.moveDur));
+    let w = el - mi * seg.moveDur, ph = ex.rep[0];
+    for (const r of ex.rep) { ph = r; if (w < r.d) break; w -= r.d; }
+    const count = ex.alt ? Math.floor(mi / 2) + 1 : mi + 1;
+    cue = ph.count ? `${ph.t}… ${Math.max(1, Math.ceil(ph.d - w))}` : ph.t;
+    big = String(count); unit = `/ ${ex.reps}回`;
+    sub = `${ex.sets > 1 ? `セット ${seg.set + 1}/${ex.sets}` : ''}${ex.alt ? `${ex.sets > 1 ? '・' : ''}${ex.sideLabel[mi % 2]}` : ''}`;
+    if (st.lastMove !== `${st.i}:${mi}`) { st.lastMove = `${st.i}:${mi}`; if (mi > 0) chime('tick'); }
+  }
+  if (!seg.work && rem <= 3 && rem > 0 && st.lastTick !== `${st.i}:${rem}`) { st.lastTick = `${st.i}:${rem}`; chime('tick'); }
+  if (seg.work && !seg.cheered && el > seg.dur * 0.5) { seg.cheered = true; stSetLine(pick(seg.type === 'hold' ? SL().hold : SL().cheer), pick(['grin', 'laugh', 'smile', 'grin2'])); }
+  set('stName', name); set('stSet', sub); set('stCue', cue); set('stBig', big); set('stUnit', unit); set('stHow', how);
+  set('stStep', `${seg.ei + 1} / ${STRETCHES.length}`);
+  const arc = document.getElementById('stArc');
+  if (arc) { const c = 2 * Math.PI * 88; arc.style.strokeDasharray = c; arc.style.strokeDashoffset = String(c * (seg.work ? 1 - el / seg.dur : el / seg.dur)); arc.classList.toggle('rest', !seg.work); }
+  const pr = document.getElementById('stProg');
+  if (pr) pr.style.width = `${Math.min(100, ((seg.at + el) / st.segs.total) * 100)}%`;
+  document.querySelector('.stretch-screen.run')?.classList.toggle('resting', !seg.work);
+}
+// 区切りを1つ進める。種目やセットが終わったら褒める
+function stAdvance(skipped) {
+  const st = U.st;
+  const seg = st.segs[st.i];
+  const nx = st.segs[st.i + 1];
+  if (seg.work) {
+    const exEnd = !nx || nx.type === 'gap';
+    if (!skipped || exEnd) st.secs += seg.dur;
+    if (exEnd) { st.n = Math.max(st.n, seg.ei + 1); chime('end'); stBurst(true); stSetLine(pick(SL().exDone), pick(['kyun', 'laugh', 'grin2'])); }
+    else if (nx.type === 'rest') { chime('end'); stBurst(false); stSetLine(pick(SL().setDone), pick(['laugh', 'grin', 'kyun'])); }
+    else if (nx.type === 'switch') { chime('go'); stSetLine(pick(SL().switch), 'smile'); }
+  }
+  st.i++;
+  if (st.i >= st.segs.length) { stFinish(true); return false; }
+  const g = st.segs[st.i];
+  if (g.type === 'gap') { if (st.segs[st.i - 1] && !st.segs[st.i - 1].work) { /* そのまま */ } setTimeout(() => { if (U.st && U.st.segs && U.st.segs[U.st.i] === g) stSetLine(g.ei === STRETCHES.length - 1 ? pick(SL().last) : pick(SL().exStart), 'grin'); }, 1600); }
+  if (g.work) chime('go');
+  return true;
+}
+function stTick() {
+  const st = U.st;
+  if (!st || st.phase !== 'run') { clearInterval(_stTimer); _stTimer = null; return; }
+  if (st.paused) return;
+  const now = Date.now();
+  let seg = st.segs[st.i];
+  let guard = 0;
+  while ((now - st.t0) / 1000 >= seg.dur && guard++ < 200) {
+    st.t0 += seg.dur * 1000;
+    if (!stAdvance(false)) return;
+    seg = st.segs[st.i];
+  }
+  stPaint();
+}
+function stFinish(full) {
+  const st = U.st;
+  clearInterval(_stTimer); _stTimer = null;
+  keepAwake(false);
+  if (full) st.n = STRETCHES.length;
+  st.full = full; st.phase = 'done'; st.played = false;
+  if (st.n > 0) {
+    if (!S.stretchLog) S.stretchLog = {};
+    const prev = S.stretchLog[today()];
+    if (!prev || !prev.full) S.stretchLog[today()] = { n: Math.max(st.n, prev ? prev.n : 0), total: STRETCHES.length, full: full || !!(prev && prev.full) };
+    save();
+  }
+  if (full) chime('end');
+  render();
+}
+document.addEventListener('visibilitychange', () => {
+  // 画面を離れたら一時停止（戻ったときに一気に進まないように）
+  if (document.visibilityState === 'hidden' && U.st && U.st.phase === 'run' && !U.st.paused) A.stPause();
+});
 /* ---------- その日はじめて開いたとき、トップ画面のあとに体重を記録する画面 ---------- */
 const WEIGH_TOP = '#FFE1EF';
 const weighBase = () => U.weightDraft ?? (latestWeight() ? latestWeight().kg : S.settings.baseWeight);
@@ -733,6 +971,7 @@ function doneTodayView(last) {
   return `<main class="screen">
     <div class="head"><span class="hl"><button class="topbtn" data-act="openTitle" aria-label="トップ画面">TOP</button><h1>トレーニング</h1></span></div>
     ${cycleBar(false)}
+    ${stretchEntry()}
     <section class="donetoday" aria-label="今日のトレーニング完了">
       <span class="tro">${IC.trophy(34)}</span>
       <h2>${phrase('今日はもうトレーニング済み')}</h2>
@@ -770,6 +1009,7 @@ function trainView() {
   return `<main class="screen">
     <div class="head"><span class="hl"><button class="topbtn" data-act="openTitle" aria-label="トップ画面">TOP</button><h1>トレーニング</h1></span>${last ? `<span class="sub" style="font-size:13px">前回 <b class="num" style="font-size:15px;color:var(--text)">${mdLabel(last.date).md}</b></span>` : ''}</div>
     ${cycleBar(true)}
+    ${stretchEntry()}
     <section class="soft" aria-label="今日のメニュー" style="padding:18px;display:flex;flex-direction:column;gap:14px">
       <div style="display:flex;align-items:center;gap:14px">
         <span class="num" style="width:52px;height:52px;border-radius:16px;background:var(--accent);color:var(--onAccent);font-size:26px;font-weight:800;display:flex;align-items:center;justify-content:center;flex-shrink:0">${menu.no}</span>
@@ -1510,6 +1750,9 @@ function settingsView() {
       <b class="num" style="font-size:18px;min-width:52px;text-align:center">${st.rest}<span class="sub" style="font-size:12px;font-weight:500">秒</span></b>
       <button class="round" style="width:40px;height:40px;background:var(--mute)" data-act="restSet" data-d="15" aria-label="15秒長く">${IC.plus(18)}</button></div></div>
     <div class="list" style="margin-top:8px"><a href="#" data-act="openMenuEdit" data-back="settings"><span style="flex:1;font-size:15px">トレーニングメニューの編集<span class="sub" style="display:block;font-size:11px">${esc(currentVersion().date ? mdLabel(currentVersion().date).md + 'に作ったメニュー' : '最初のメニュー')}・過去のメニューも保存</span></span><span class="sub">${IC.chevR()}</span></a></div>
+    <h2 class="sectitle">朝ストレッチ</h2>
+    <div class="seg" role="group" aria-label="朝ストレッチ">${[[true, '朝に出す'], [false, '出さない']].map(([v, l]) => `<button data-act="stretchMode" data-v="${v}" aria-pressed="${(st.morningStretch !== false) === v}">${l}</button>`).join('')}</div>
+    <p class="sub" style="font-size:12px;line-height:1.6;margin-top:-4px">その日はじめて開いたのが朝（4〜12時）なら、体重の記録のあとにストレッチの画面が出ます。トレーニング画面からはいつでもできます。</p>
     <h2 class="sectitle">休憩が終わったときの音</h2>
     <div class="seg" role="group" aria-label="休憩が終わったときの音">${[['mix', '鳴らす'], ['loud', 'マナーでも'], ['off', '鳴らさない']].map(([v, l]) => `<button data-act="soundMode" data-v="${v}" aria-pressed="${(st.sound || 'mix') === v}">${l}</button>`).join('')}</div>
     <p class="sub" style="font-size:12px;line-height:1.6;margin-top:-4px">${(st.sound || 'mix') === 'loud' ? 'マナーモードでも鳴ります。音楽や動画を再生中は、音が鳴るときに止まります。' : (st.sound || 'mix') === 'off' ? '音は鳴りません。' : '音楽や動画を止めずに、重ねて鳴ります。マナーモードのときは鳴りません。'}</p>
@@ -2100,11 +2343,16 @@ const A = {
       U.weigh = {}; U.weightDraft = null;
       if (el) el.insertAdjacentHTML('beforebegin', weighView());
       else { render(); return; }
+    } else if (daily && stretchDue()) {
+      // 体重が記録済みなら、そのまま朝ストレッチへ
+      U.st = { phase: 'intro', line: pick(SL().intro) };
+      if (el) el.insertAdjacentHTML('beforebegin', stretchView());
+      else { render(); return; }
     }
     syncChrome();
     if (el) { el.classList.add('out'); setTimeout(() => { el.remove(); }, 380); } else render();
   },
-  closeFx() { clearTimeout(_fxTimer); U.fx = null; render(); },
+  closeFx() { clearTimeout(_fxTimer); U.fx = null; if (!afterFx()) render(); },
   chalClose() { U.chal = null; render(); },
   showNext() { U.showNext = true; U.said.train = null; _msgCache = {}; render(); },
   hideNext() { U.showNext = false; render(); },
@@ -2126,6 +2374,7 @@ const A = {
   },
   closeDone() { U.page = null; U.tab = 'train'; U.doneRec = null; U.said = {}; render(); },
 
+  stretchMode(d) { S.settings.morningStretch = d.v === 'true'; save(); render(); },
   wgAdj(d) {
     const inp = document.getElementById('wgInput');
     const cur = parseFloat(String(inp ? inp.value : weighBase()).replace(/[０-９．]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)));
@@ -2140,9 +2389,47 @@ const A = {
     if (!(v >= 20 && v <= 300)) { toast(R('体重の数字を確かめてね', '体重の数値を確認してください')); return; }
     U.weightDraft = +v.toFixed(1);
     U.weigh = null;
+    U.stPending = stretchDue();
     A.saveWeight();
   },
-  wgLater() { U.weigh = null; U.weightDraft = null; render(); },
+  wgLater() { U.weigh = null; U.weightDraft = null; if (stretchDue()) openStretch(); else render(); },
+  openStretch() { audioUnlock(); openStretch(); },
+  stStart() {
+    audioUnlock();
+    const segs = buildStretchSegs();
+    U.st = { phase: 'run', segs, i: 0, t0: Date.now(), paused: false, n: 0, secs: 0, line: pick(SL().start) };
+    keepAwake(true);
+    render();
+    chime('go');
+    stPaint();
+    clearInterval(_stTimer); _stTimer = setInterval(stTick, 100);
+  },
+  stPause() {
+    const st = U.st;
+    if (!st || st.phase !== 'run') return;
+    const btn = document.getElementById('stPauseBtn');
+    if (st.paused) { audioUnlock(); st.t0 += Date.now() - st.pausedAt; st.paused = false; keepAwake(true); }
+    else { st.paused = true; st.pausedAt = Date.now(); }
+    if (btn) btn.innerHTML = st.paused ? `${IC.play(22)}<span>再開</span>` : `${IC.pause(22)}<span>一時停止</span>`;
+    document.querySelector('.stretch-screen.run')?.classList.toggle('paused', st.paused);
+    if (st.paused) stSetLine(R('ひと休みですね！ 戻ってくるの、待ってます！', '一時停止中です。'), 'smile');
+  },
+  stNext() {
+    const st = U.st;
+    if (!st || st.phase !== 'run') return;
+    if (st.paused) A.stPause();
+    st.t0 = Date.now();
+    if (stAdvance(true)) { st.t0 = Date.now(); stPaint(); }
+  },
+  stQuit() {
+    const st = U.st;
+    if (!confirm(R('ここでおわりにする？ ここまでの分はちゃんと記録しますよ！', 'ここで終了しますか？ ここまでの分を記録します。'))) return;
+    const seg = st.segs[st.i];
+    if (seg.work && seg.type === 'reps') st.secs += Math.min(seg.dur, (Date.now() - st.t0) / 1000);
+    stFinish(false);
+  },
+  stSkip() { U.st = null; render(); },
+  stClose() { U.st = null; render(); },
   wAdj(d) {
     const base = U.weightDraft ?? S.weights[today()] ?? (latestWeight() ? latestWeight().kg : S.settings.baseWeight);
     U.weightDraft = +(base + Number(d.d)).toFixed(1);
@@ -2540,7 +2827,7 @@ function chime(kind) {
   try {
     if (_ac.state === 'suspended') _ac.resume();
     const t0 = _ac.currentTime + 0.02;
-    const notes = kind === 'tick' ? [[1046, 0, 0.12]] : [[784, 0, 0.35], [1046, 0.16, 0.35], [1318, 0.32, 0.5], [1568, 0.5, 0.7]];
+    const notes = kind === 'tick' ? [[1046, 0, 0.12]] : kind === 'go' ? [[880, 0, 0.18], [1318, 0.1, 0.3]] : [[784, 0, 0.35], [1046, 0.16, 0.35], [1318, 0.32, 0.5], [1568, 0.5, 0.7]];
     notes.forEach(([f, d, len]) => {
       const o = _ac.createOscillator(), g = _ac.createGain();
       o.type = 'sine'; o.frequency.value = f;
