@@ -553,7 +553,15 @@ function stFinish(full) {
   render();
 }
 // 画面に戻ってきたら音を起こし直す。トレーニング中・ストレッチ中は、どこを触っても音の準備をする
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && _ac && _ac.state !== 'running') _ac.resume().catch(() => {}); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { if (_ac) _acStale = true; return; }
+  if (_ac && _ac.state !== 'running') _ac.resume().catch(() => {});
+  // 休憩中に戻ってきたら、タップで音を戻せることを知らせる
+  const a = S.active;
+  if (_acStale && a && a.restEnd && a.restEnd > Date.now() + 3000 && (S.settings.sound || 'mix') !== 'off') {
+    toast(R('おかえりなさい先輩！ 画面をどこかタップしてください。合図の音、鳴るようにしますから！', '画面をタップすると、休憩の合図の音が鳴るようになります。'));
+  }
+});
 document.addEventListener('touchend', () => { if (S.active || (U.st && U.st.phase === 'run')) audioUnlock(); }, { passive: true });
 document.addEventListener('visibilitychange', () => {
   // 画面を離れたら一時停止（戻ったときに一気に進まないように）
@@ -2354,7 +2362,7 @@ const A = {
     const ni = nextIdx(a, U.clear.idx);
     U.clear = null;
     if (ni >= 0) a.idx = ni;
-    a.restWarned = false;
+    a.restWarned = false; a.restSig10 = false; a.lastBeep = null;
     if (d.rest) { a.restDur = S.settings.rest; a.restEnd = Date.now() + S.settings.rest * 1000; U.said.workout = pick(T.restStart); }
     else { a.restEnd = null; U.said.workout = null; }
     save(); render();
@@ -2383,7 +2391,14 @@ const A = {
   chalClose() { U.chal = null; render(); },
   showNext() { U.showNext = true; U.said.train = null; _msgCache = {}; render(); },
   hideNext() { U.showNext = false; render(); },
-  restAdd(d) { const a = S.active; a.restEnd = Math.max(Date.now() + 1000, a.restEnd + Number(d.s) * 1000); a.restDur = Math.max(a.restDur, Math.ceil((a.restEnd - Date.now()) / 1000)); save(); render(); },
+  restAdd(d) {
+    const a = S.active; a.restEnd = Math.max(Date.now() + 1000, a.restEnd + Number(d.s) * 1000); a.restDur = Math.max(a.restDur, Math.ceil((a.restEnd - Date.now()) / 1000));
+    // 延長して残りが増えたら、合図とカウントをもう一度鳴らせるようにする
+    const left = Math.ceil((a.restEnd - Date.now()) / 1000);
+    if (left > 10) { a.restSig10 = false; a.restWarned = false; }
+    if (left > 5) a.lastBeep = null;
+    save(); render();
+  },
   restSkip() { S.active.restEnd = null; U.said.workout = null; save(); render(); },
   finishWorkout() {
     const any = S.active && S.active.exercises.some((ex) => ex.sets.some((s) => s.done));
@@ -2774,7 +2789,7 @@ function afterSet() {
   const ex = a.exercises[a.idx];
   const allDone = ex.sets.every((s) => s.done);
   U.comeback = false;
-  a.restWarned = false;
+  a.restWarned = false; a.restSig10 = false; a.lastBeep = null;
   if (allDone) {
     // 種目が終わったら休憩はすぐ始めず、ワンクッション
     a.restEnd = null;
@@ -2838,7 +2853,7 @@ function resizeImage(file, max) {
 }
 
 /* ---------- 休憩タイマーの音 ---------- */
-let _ac = null;
+let _ac = null, _acStale = false;
 function audioUnlock() {
   const mode = S.settings.sound || 'mix';
   if (mode === 'off') return;
@@ -2846,6 +2861,10 @@ function audioUnlock() {
     // mix：音楽や動画と混ぜて鳴らす（マナーモードでは鳴らない） / loud：マナーモードでも鳴らす（再生中の音楽は止まる）
     if (navigator.audioSession) navigator.audioSession.type = mode === 'loud' ? 'playback' : 'ambient';
     if (_ac && _ac.state === 'closed') _ac = null;
+    // iPhoneは、ほかのアプリに行って戻ると「動いている」ことになっているのに音が出なくなることがある。
+    // 戻ってきてから最初のタップで、音の仕組みごと作り直す
+    if (_ac && _acStale) { const old = _ac; _ac = null; try { old.close(); } catch (e) { /* 何もしない */ } }
+    _acStale = false;
     if (!_ac) _ac = new (window.AudioContext || window.webkitAudioContext)();
     // iPhoneは、ほかのアプリや画面ロックのあと「止まった状態」になることがあるので、タップのたびに起こし直す
     if (_ac.state !== 'running') {
@@ -2866,13 +2885,14 @@ function playChime(kind) {
   try {
     const t0 = _ac.currentTime + 0.02;
     const arp = [[784, 0, 0.35], [1046, 0.16, 0.35], [1318, 0.32, 0.5], [1568, 0.5, 0.7]];
-    const notes = kind === 'tick' ? [[1046, 0, 0.12]] : kind === 'go' ? [[880, 0, 0.18], [1318, 0.1, 0.3]]
+    const notes = kind === 'tick' ? [[1046, 0, 0.12]] : kind === 'tickHi' ? [[1568, 0, 0.22]]
+      : kind === 'warn' ? [[988, 0, 0.3], [1318, 0.22, 0.45], [988, 0.6, 0.3], [1318, 0.82, 0.45]] : kind === 'go' ? [[880, 0, 0.18], [1318, 0.1, 0.3]]
       : kind === 'rest' ? [...arp, ...arp.map(([f, d, l]) => [f, d + 0.9, l])] : arp;
     notes.forEach(([f, d, len]) => {
       const o = _ac.createOscillator(), g = _ac.createGain();
-      o.type = kind === 'tick' ? 'sine' : 'triangle'; o.frequency.value = f;
+      o.type = kind === 'tick' || kind === 'tickHi' ? 'sine' : 'triangle'; o.frequency.value = f;
       g.gain.setValueAtTime(0.0001, t0 + d);
-      g.gain.exponentialRampToValueAtTime(kind === 'tick' ? 0.35 : 0.8, t0 + d + 0.02);
+      g.gain.exponentialRampToValueAtTime(kind === 'tick' || kind === 'tickHi' ? 0.45 : 0.8, t0 + d + 0.02);
       g.gain.exponentialRampToValueAtTime(0.0001, t0 + d + len);
       o.connect(g).connect(_ac.destination);
       o.start(t0 + d); o.stop(t0 + d + len + 0.05);
@@ -3178,7 +3198,9 @@ function bindEvents() {
       U.said.workout = pick(T.restEnd);
       render(); return;
     }
-    if (left <= 3 && a.lastBeep !== left) { a.lastBeep = left; chime('tick'); }
+    // 残り10秒で合図、残り5秒から1秒ごとにカウント（最後の1秒は高い音）
+    if (left <= 10 && left > 5 && !a.restSig10 && a.restDur > 12) { a.restSig10 = true; chime('warn'); }
+    if (left <= 5 && a.lastBeep !== left) { a.lastBeep = left; chime(left === 1 ? 'tickHi' : 'tick'); }
     if (U.page !== 'workout') return;
     // 残り10秒で声かけ
     if (left <= 10 && !a.restWarned) { a.restWarned = true; U.said.workout = pick(T.restEnd); render(); return; }
