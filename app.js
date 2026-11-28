@@ -169,11 +169,31 @@ function afterFx() {
 }
 /* ---------- 記録したときの演出（連続日数ボーナス：1週間で7段階） ---------- */
 let _fxTimer = null;
+// 最近使ったセリフはなるべく避ける
+const _recentSay = [];
+function pickFresh(arr) {
+  const fresh = arr.filter((x) => !_recentSay.includes(x));
+  const v = pick(fresh.length ? fresh : arr);
+  _recentSay.push(v); if (_recentSay.length > 16) _recentSay.shift();
+  return v;
+}
+// 連続日数に合わせた褒め言葉。記念日 → 1週目は日数ごと → 2週目以降は週の言葉と一般の言葉
+function streakSay(L, n, extra) {
+  const w = Math.floor((n - 1) / 7) + 1, lvl = ((n - 1) % 7) + 1;
+  const fill = (t) => t.replace(/\{n\}/g, n).replace(/\{w\}/g, w);
+  if (L.streakMilestone && L.streakMilestone[n]) return fill(pick(L.streakMilestone[n]));
+  const dayless = (arr) => (arr || []).filter((t) => !/[0-9０-９]|三日|週|半分|明日|昨日|日目|日も|日間|平日|折り返し|ここから/.test(t));
+  let pool;
+  if (n <= 7) pool = [...(L['streak' + lvl] || []), ...(n >= 2 ? extra || [] : [])];
+  else if (lvl === 7) pool = [...(L.streakWeeks || []), ...dayless(L.streak7)];
+  else pool = [...(L.streakWeek || []), ...dayless(L['streak' + lvl]), ...(extra || [])];
+  return fill(pickFresh(pool.length ? pool : (L.onRecord || [''])));
+}
 function celebrate(kind, first) {
   if (first) {
     const n = kind === 'meal' ? mealStreak() : weightStreak();
     const lvl = ((n - 1) % 7) + 1;
-    U.fx = { kind, n, lvl, line: pick(ML['streak' + lvl] || ML.onRecord) };
+    U.fx = { kind, n, lvl, line: streakSay(ML, n, ML[kind === 'meal' ? 'streakMeal' : 'streakWeight']) };
     if (navigator.vibrate) navigator.vibrate(lvl >= 7 ? [120, 60, 120, 60, 300] : lvl >= 5 ? [80, 50, 80] : 40);
   } else {
     U.fx = { kind, small: true };
@@ -190,14 +210,17 @@ function fxPopView() {
   }
   const L = f.lvl;
   const week = Math.floor((f.n - 1) / 7) + 1;
+  // 2週目以降は少しずつ演出を足す（4週目で頭打ち）。記念日は最大
+  const bonus = Math.min(week - 1, 3);
+  const mile = !!(ML.streakMilestone && ML.streakMilestone[f.n]);
   const fx = f.played ? '' : fxLayer({
-    fall: [0, 0, 10, 20, 32, 48, 90][L - 1], burst: [14, 20, 28, 38, 50, 66, 100][L - 1],
-    ring: [1, 1, 1, 2, 2, 2, 3][L - 1], rays: L >= 4, flash: L >= 5, y: '40%', seed: L, fallRepeat: L === 7 ? 3 : 1,
+    fall: mile ? 110 : [0, 0, 10, 20, 32, 48, 90][L - 1] + bonus * 12, burst: mile ? 100 : [14, 20, 28, 38, 50, 66, 100][L - 1] + bonus * 8,
+    ring: mile ? 3 : Math.min(3, [1, 1, 1, 2, 2, 2, 3][L - 1] + (bonus >= 2 ? 1 : 0)), rays: mile || L >= 4 || bonus > 0, flash: mile || L >= 5, y: '40%', seed: L + bonus, fallRepeat: mile || L === 7 ? 3 : 1,
   });
-  const shake = f.played ? '' : ['', '', '', '', ' shake-s', ' shake-m', ' shake-l'][L - 1];
+  const shake = f.played ? '' : mile ? ' shake-l' : ['', '', '', '', ' shake-s', ' shake-m', ' shake-l'][Math.min(6, L - 1 + (bonus && L >= 3 ? 1 : 0))];
   f.played = true;
-  const title = L === 7 ? (week > 1 ? `${week}週連続！！` : '1週間連続！！') : f.n === 1 ? '記録スタート！' : `${f.n}日連続！`;
-  const sub = `${f.kind === 'meal' ? '食事' : '体重'}の記録${week > 1 && L < 7 ? `　${week}週目` : ''}`;
+  const title = L === 7 ? (week > 1 ? `${week}週連続！！` : '1週間連続！！') : f.n === 1 ? '記録スタート！' : `${f.n}日連続！${mile ? '！' : ''}`;
+  const sub = `${f.kind === 'meal' ? '食事' : '体重'}の記録${mile ? '　記念日' : week > 1 && L < 7 ? `　${week}週目` : ''}`;
   const dots = Array.from({ length: 7 }, (_, i) => `<span class="${i < L ? 'on' : ''}${i === L - 1 ? ' now' : ''}">${i === 6 ? IC.trophy(12) : ''}</span>`).join('');
   // 顔まわりを丸く切り抜いて表示（全身だと小さく見えるため）。ポーズごとに顔の位置が違う
   const src = isRobot() ? '' : charSrc('meal', f.line);
@@ -410,7 +433,8 @@ function stretchDoneView() {
   st.played = true;
   const say = st.say || (st.say = full ? pick(SL().final) : pick(SL().partial));
   const sayMeal = st.sayMeal || (st.sayMeal = pick(SL().finalMeal));
-  const streakLine = lvl > 1 ? SL().streak[lvl - 1] : '';
+  if (st.streakLine == null) st.streakLine = n <= 1 ? '' : n <= 7 ? SL().streak[n - 1] : streakSay({ streakMilestone: SL().streakMilestone, streakWeek: SL().streakWeek, streakWeeks: SL().streakWeeks }, n);
+  const streakLine = st.streakLine;
   const week = Array.from({ length: 7 }, (_, i) => addDays(today(), i - 6)).map((k) => `<span class="st-day${S.stretchLog && S.stretchLog[k] ? ' on' : ''}${k === today() ? ' now' : ''}"><i>${S.stretchLog && S.stretchLog[k] ? IC.check(14) : ''}</i><small>${'日月火水木金土'[new Date(k + 'T00:00').getDay()]}</small></span>`).join('');
   const face = (who, line, expr) => (isRobot() ? `<span class="st-face bot">${robotSVG(who)}</span>` : `<span class="st-face"><img src="${charSrc(who, line, expr)}" alt=""></span>`);
   return `<div class="stretch-screen done${shake}" role="dialog" aria-label="朝ストレッチ おわり">
@@ -528,6 +552,9 @@ function stFinish(full) {
   if (full) chime('end');
   render();
 }
+// 画面に戻ってきたら音を起こし直す。トレーニング中・ストレッチ中は、どこを触っても音の準備をする
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && _ac && _ac.state !== 'running') _ac.resume().catch(() => {}); });
+document.addEventListener('touchend', () => { if (S.active || (U.st && U.st.phase === 'run')) audioUnlock(); }, { passive: true });
 document.addEventListener('visibilitychange', () => {
   // 画面を離れたら一時停止（戻ったときに一気に進まないように）
   if (document.visibilityState === 'hidden' && U.st && U.st.phase === 'run' && !U.st.paused) A.stPause();
@@ -2818,21 +2845,34 @@ function audioUnlock() {
   try {
     // mix：音楽や動画と混ぜて鳴らす（マナーモードでは鳴らない） / loud：マナーモードでも鳴らす（再生中の音楽は止まる）
     if (navigator.audioSession) navigator.audioSession.type = mode === 'loud' ? 'playback' : 'ambient';
+    if (_ac && _ac.state === 'closed') _ac = null;
     if (!_ac) _ac = new (window.AudioContext || window.webkitAudioContext)();
-    if (_ac.state === 'suspended') _ac.resume();
+    // iPhoneは、ほかのアプリや画面ロックのあと「止まった状態」になることがあるので、タップのたびに起こし直す
+    if (_ac.state !== 'running') {
+      _ac.resume().catch(() => {});
+      // 無音を一瞬鳴らして、音の準備を確実にする
+      const b = _ac.createBuffer(1, 1, 22050), src = _ac.createBufferSource();
+      src.buffer = b; src.connect(_ac.destination); src.start(0);
+    }
   } catch (e) { /* 音が出せない環境では何もしない */ }
 }
 function chime(kind) {
   if ((S.settings.sound || 'mix') === 'off' || !_ac) return;
+  // 止まっていたら起こしてから鳴らす（起こせなければ鳴らさない）
+  if (_ac.state !== 'running') { _ac.resume().then(() => { if (_ac.state === 'running') playChime(kind); }).catch(() => {}); return; }
+  playChime(kind);
+}
+function playChime(kind) {
   try {
-    if (_ac.state === 'suspended') _ac.resume();
     const t0 = _ac.currentTime + 0.02;
-    const notes = kind === 'tick' ? [[1046, 0, 0.12]] : kind === 'go' ? [[880, 0, 0.18], [1318, 0.1, 0.3]] : [[784, 0, 0.35], [1046, 0.16, 0.35], [1318, 0.32, 0.5], [1568, 0.5, 0.7]];
+    const arp = [[784, 0, 0.35], [1046, 0.16, 0.35], [1318, 0.32, 0.5], [1568, 0.5, 0.7]];
+    const notes = kind === 'tick' ? [[1046, 0, 0.12]] : kind === 'go' ? [[880, 0, 0.18], [1318, 0.1, 0.3]]
+      : kind === 'rest' ? [...arp, ...arp.map(([f, d, l]) => [f, d + 0.9, l])] : arp;
     notes.forEach(([f, d, len]) => {
       const o = _ac.createOscillator(), g = _ac.createGain();
-      o.type = 'sine'; o.frequency.value = f;
+      o.type = kind === 'tick' ? 'sine' : 'triangle'; o.frequency.value = f;
       g.gain.setValueAtTime(0.0001, t0 + d);
-      g.gain.exponentialRampToValueAtTime(kind === 'tick' ? 0.25 : 0.5, t0 + d + 0.02);
+      g.gain.exponentialRampToValueAtTime(kind === 'tick' ? 0.35 : 0.8, t0 + d + 0.02);
       g.gain.exponentialRampToValueAtTime(0.0001, t0 + d + len);
       o.connect(g).connect(_ac.destination);
       o.start(t0 + d); o.stop(t0 + d + len + 0.05);
@@ -3132,7 +3172,9 @@ function bindEvents() {
     if (left <= 0) {
       a.restEnd = null; save();
       if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
-      chime('end');
+      chime('rest');
+      // ほかのアプリを見ていて、戻ってきたときに過ぎていた場合
+      if (left < -2) toast(R('先輩、休憩おわってますよ！ 次のセットいきましょ！', '休憩時間が終わっています。'));
       U.said.workout = pick(T.restEnd);
       render(); return;
     }

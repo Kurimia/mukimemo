@@ -76,3 +76,9 @@ ROBOT_TRAINER_LINES.dereTalk1 = ['たくさん話しかけてくれてありが�
 ROBOT_TRAINER_LINES.dereTalk2 = ['あなたと話すのは楽しいです。これからもよろしくお願いします。'];
 ROBOT_MEAL_LINES.dereTalk1 = ['たくさん話しかけてくれてありがとうございます。', 'いつでもここにいます。'];
 ROBOT_MEAL_LINES.dereTalk2 = ['あなたの記録を見守るのが、私の楽しみです。'];
+
+ROBOT_MEAL_LINES.streakMeal = ['食事の記録を受け取りました。', '記録の継続が、正確なアドバイスにつながります。'];
+ROBOT_MEAL_LINES.streakWeight = ['体重の記録を受け取りました。', '{n}日分のデータで、変化が見えてきます。'];
+ROBOT_MEAL_LINES.streakWeek = ['{n}日連続です。すばらしい継続です。', '{w}週目に入っています。', '記録の継続率は100%です。', '{n}日分の積み重ねを確認しました。'];
+ROBOT_MEAL_LINES.streakWeeks = ['{w}週間連続です。おめでとうございます。', '{w}週間の継続を達成しました。'];
+ROBOT_MEAL_LINES.streakMilestone = { 10: ['10日連続を達成しました。'], 30: ['30日連続です。1か月を達成しました。'], 50: ['50日連続を達成しました。'], 100: ['100日連続です。記念すべき記録です。'], 365: ['365日連続です。1年間の継続を達成しました。'] };
