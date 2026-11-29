@@ -1751,16 +1751,42 @@ function weekAvgs(n = 4) {
 function weekAvgsText() {
   return weekAvgs(4).map((w) => `${mdLabel(w.from).md}〜${mdLabel(w.to).md}：${w.avg != null ? fmt1(w.avg) + 'kg' : '記録なし'}`).join('\n');
 }
+// その日の食事の記録ぐあい。朝・昼・夜の3食がそろっていて、目標の半分以上あれば「ちゃんと記録できた日」とみなす
+const MAIN_SLOTS = ['breakfast', 'lunch', 'dinner'];
+function mealDayInfo(k) {
+  const got = SLOTS.filter((sl) => slotItems(k, sl.id).length);
+  const missing = SLOTS.filter((sl) => MAIN_SLOTS.includes(sl.id) && !slotItems(k, sl.id).length);
+  const tot = dayTotals(k);
+  const low = tot.kcal < targets().kcal * 0.5;
+  return { got, missing, tot, any: got.length > 0, complete: got.length > 0 && !missing.length && !low, low };
+}
+function mealDayLine(k) {
+  const d = mealDayInfo(k);
+  const date = `${mdLabel(k).md}（${'日月火水木金土'[new Date(k + 'T00:00').getDay()]}）`;
+  if (!d.any) return `${date} 記録なし`;
+  const t = d.tot;
+  const note = d.complete ? '' : `　※記録漏れあり${d.missing.length ? `（${d.missing.map((x) => x.label).join('・')}が未記録）` : '（少なすぎるので一部だけの記録）'}`;
+  return `${date} ${fmtNum(t.kcal)}kcal・P${Math.round(t.p)}g・F${Math.round(t.f)}g・C${Math.round(t.c)}g${note}`;
+}
+// 平均は「ちゃんと記録できた日」だけで出す（記録漏れの日を入れると、実際より低く見えるため）
 function mealAvg(days = 7) {
   let n = 0;
   const t = { kcal: 0, p: 0, f: 0, c: 0 };
   for (let i = 1; i <= days; i++) {
     const k = addDays(today(), -i);
-    if (!hasMeal(k)) continue;
-    const x = dayTotals(k); n++;
-    t.kcal += x.kcal; t.p += x.p; t.f += x.f; t.c += x.c;
+    const d = mealDayInfo(k);
+    if (!d.complete) continue;
+    n++; t.kcal += d.tot.kcal; t.p += d.tot.p; t.f += d.tot.f; t.c += d.tot.c;
   }
   return n ? { n, kcal: t.kcal / n, p: t.p / n, f: t.f / n, c: t.c / n } : null;
+}
+function mealWeekText(days = 7) {
+  const ma = mealAvg(days);
+  const lines = Array.from({ length: days }, (_, i) => mealDayLine(addDays(today(), -(i + 1))));
+  return `【食事（直近${days}日・日ごと）】
+※この記録は「食べたもの全部」ではありません。忙しくて記録できない日や食事があります。記録なし・記録漏れの日は、食べていないのではなく記録できなかっただけなので、カロリーが足りないと判断しないで、記録できた日を中心に見てください
+${lines.join('\n')}
+→ 3食とも記録できた日（${ma ? ma.n : 0}日）の平均：${ma ? `${fmtNum(ma.kcal)}kcal・P${Math.round(ma.p)}g・F${Math.round(ma.f)}g・C${Math.round(ma.c)}g` : 'まだありません'}`;
 }
 // 写真：向きごとに「最新」と「前回の見直しのころ（なければ約4週間前）」
 function reviewPhotos() {
@@ -1792,7 +1818,6 @@ const REVIEW_FORMAT = () => `最後に、アプリにそのまま反映できる
 メニュー名は「${MENUS.map((m) => m.name).join('」「')}」のどれかで書いて。`;
 function reviewBody() {
   const t = targets();
-  const ma = mealAvg(7);
   const r = lastReview();
   const wk = S.workouts.filter((w) => w.date >= addDays(today(), -13)).length;
   const sd = Object.keys(S.stretchLog || {}).filter((k) => k >= addDays(today(), -13)).length;
@@ -1800,7 +1825,7 @@ function reviewBody() {
   return `【目標カロリーの調整】今はアプリの計算に${t.adj >= 0 ? '+' : ''}${t.adj}kcalしている
 【週平均体重（古い順）】
 ${weekAvgsText()}
-【食事】直近7日のうち記録した${ma ? ma.n : 0}日の平均：${ma ? `${fmtNum(ma.kcal)}kcal・P${Math.round(ma.p)}g・F${Math.round(ma.f)}g・C${Math.round(ma.c)}g` : '記録なし'}
+${mealWeekText(7)}
 【トレーニング】直近2週間で${wk}回・朝ストレッチ${sd}日
 【今のメニュー】
 ${menusText()}${r ? `\n【前回の見直し（${mdLabel(r.date).md}）で決めたこと】\n${(r.points || []).map((x) => '・' + x).join('\n') || '・なし'}` : ''}
@@ -1918,7 +1943,7 @@ function reviewView() {
 
     <section class="rv-step"><div class="rv-no">2</div><div class="rv-body">
       <h2>Claudeに相談する</h2>
-      <p class="sub">週平均体重・食事の平均・今のメニュー・前回決めたことを、相談文に自動で入れます</p>
+      <p class="sub">週平均体重・日ごとの食事（記録漏れの日はそう伝えます）・今のメニュー・前回決めたことを、相談文に自動で入れます</p>
       <button class="btn" data-act="reviewShare" ${has ? '' : 'disabled'}>${IC.chat(20)}写真と相談文を送る</button>
       <p class="sub" style="font-size:12px;margin:-2px 0 0">共有の一覧からClaudeを選んでください。相談文はコピーしてあるので、文章が入っていなければ貼り付けて送ってください。</p>
       ${chatUrl('trainer') ? `<button class="btn softbtn sm" data-act="reviewSame">いつものチャットで相談</button>
@@ -2361,7 +2386,7 @@ function buildAsk(who) {
     const morning = new Date().getHours() < 11 && dayTotals(k).kcal === 0;
     return {
       who, desc: '今日の食事の記録といっしょに、Claudeに送ります', sel: 0,
-      base: `${persona('meal')}\n\n${profileLine()}\n\n【${mdLabel(k).md}の食事】\n${mealsText(k)}\n合計 ${totalsText(k)}\n\n【前日の合計】${totalsText(y)}`,
+      base: `${persona('meal')}\n\n${profileLine()}\n\n【${mdLabel(k).md}の食事】\n${mealsText(k)}\n合計 ${totalsText(k)}${k === today() ? '（今日はまだ途中）' : ''}\n\n【前日】${mealDayInfo(y).any ? totalsText(y) + (mealDayInfo(y).complete ? '' : '　※記録漏れあり（食べていないのではなく、記録できなかった分があります）') : '記録なし（食べていないのではなく、記録できなかっただけです）'}`,
       topics: [
         { label: 'おすすめの食事メニュー', q: morning ? '前日の振り返りと、今日の食事プランを提案して。' : '今日の残りの食事で、目標に近づくおすすめメニューを教えて。' },
         { label: '今日の食事の評価', q: '今日の食事を評価して。よかった点と、次に気をつけるとよい点を短く教えて。' },
