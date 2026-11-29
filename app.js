@@ -48,7 +48,7 @@ function toast(msg) {
 function pageTab() {
   if (['workout', 'done'].includes(U.page)) return 'train';
   if (U.page === 'menuEdit') return U.meBack === 'settings' ? 'record' : 'train';
-  if (['photos', 'settings', 'progress'].includes(U.page)) return 'record';
+  if (['photos', 'settings', 'progress', 'review'].includes(U.page)) return 'record';
   return 'meal';
 }
 
@@ -952,12 +952,12 @@ function bwLabel(w) {
 }
 function exWeightHtml(exId, weight, repMin, repMax, bigSize = 'big') {
   const kind = EXERCISES[exId].kind;
-  const reps = repMax ? (repMin === repMax ? `×${repMax}` : `×${repMin}–${repMax}`) : '×限界';
+  const reps = (repMax ? (repMin === repMax ? `×${repMax}` : `×${repMin}–${repMax}`) : '×限界') + (isSec(exId) && repMax ? '秒' : '');
   if (kind === 'bodyweight') return `<span style="font-size:15px;font-weight:700">${bwLabel(weight)}</span><span class="num mid" style="margin-left:4px">${reps}</span>`;
   return `<span class="num ${bigSize}">${fmtKg(weight)}</span><span class="num sub" style="font-size:13px">kg</span><span class="num mid" style="margin-left:6px">${reps}</span>`;
 }
 
-const chalText = (exId, w, reps) => EXERCISES[exId].kind === 'bodyweight' ? `${bwLabel(w)} ×${reps}回` : `${fmtKg(w)}kg ×${reps}回`;
+const chalText = (exId, w, reps) => EXERCISES[exId].kind === 'bodyweight' ? `${bwLabel(w)} ×${reps}${ru(exId)}` : `${fmtKg(w)}kg ×${reps}${ru(exId)}`;
 const gripBtn = (name) => `<span class="grip" role="button" aria-label="${esc(name)}をドラッグして並べ替え"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.7"/><circle cx="15" cy="6" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18" r="1.7"/><circle cx="15" cy="18" r="1.7"/></svg></span>`;
 
 // 「57.5kg × 8・8・7」のようなセットのまとめ
@@ -1174,8 +1174,8 @@ function nextIdx(a, from) {
 }
 const exDone = (ex) => ex.sets.every((s) => s.done);
 const wxr = (ex, s) => EXERCISES[ex.exId].kind === 'bodyweight'
-  ? `<span style="font-size:14px;font-weight:700">${bwLabel(setW(ex, s) || 0)}</span> <b class="num" style="font-size:22px">× ${s.reps}</b><span class="sub" style="font-size:12px">回</span>`
-  : `<b class="num" style="font-size:22px">${fmtKg(setW(ex, s))}</b><span class="sub" style="font-size:12px">kg</span> <b class="num" style="font-size:22px">× ${s.reps}</b><span class="sub" style="font-size:12px">回</span>`;
+  ? `<span style="font-size:14px;font-weight:700">${bwLabel(setW(ex, s) || 0)}</span> <b class="num" style="font-size:22px">× ${s.reps}</b><span class="sub" style="font-size:12px">${ru(ex.exId)}</span>`
+  : `<b class="num" style="font-size:22px">${fmtKg(setW(ex, s))}</b><span class="sub" style="font-size:12px">kg</span> <b class="num" style="font-size:22px">× ${s.reps}</b><span class="sub" style="font-size:12px">${ru(ex.exId)}</span>`;
 
 // 予定どおり？ 予定より少ない？ 多い？（少ない → 控えめに、多い → いつもより褒める）
 function exPerf(ex) {
@@ -1390,12 +1390,66 @@ function workoutView() {
       <div style="flex:1;min-width:0"><div class="sub" style="font-size:12px">${e.name}</div>
       <button data-act="editSet" data-i="${curSet >= 0 ? curSet : ex.sets.length - 1}" style="display:flex;align-items:baseline;gap:6px;margin-top:2px;text-align:left">${exWeightHtml(ex.exId, setW(ex, ex.sets[curSet >= 0 ? curSet : ex.sets.length - 1]), ex.repMin, ex.repMax)}</button></div>
     </section>
+    ${exNote(ex) ? `<p class="ex-note"><b>ポイント</b>${esc(exNote(ex))}</p>` : ''}
     <section aria-label="セット" style="display:flex;flex-direction:column;gap:8px">${sets}</section>
+    ${isSec(ex.exId) && curSet >= 0 && !resting ? `<button class="btn softbtn" data-act="holdStart">${IC.timer(20)}タイマーで計る（目標 ${ex.repMax ? `${ex.repMin}〜${ex.repMax}` : ex.sets[curSet].reps}秒）</button>` : ''}
     ${prevBtn}${next}
     ${workoutList(a)}
   </div>
   ${charStage('trainer', workoutLine(), '', 'workout')}
+  ${U.hold ? holdView() : ''}
   </div>`;
+}
+// 種目のポイント（今のメニューから。なければ始めたときのもの）
+function exNote(ex) {
+  for (const m of MENUS) { const it = m.items.find((x) => x[0] === ex.exId && x[4]); if (it) return it[4]; }
+  return ex.note || '';
+}
+/* ---------- 秒で数える種目（プランクなど）のタイマー ---------- */
+let _holdTimer = null;
+const HOLD_LINES = {
+  ready: ['いきますよ先輩！ お腹へこませて！', '準備はいいですか？ 一緒に数えます！'],
+  go: ['スタート！ 呼吸は止めないで！', 'はい、キープ！ 先輩ならいけます！'],
+  mid: ['いい姿勢です！ そのまま！', 'お腹、へこんでますか？ 完璧です！', 'ぷるぷるしてるの、効いてる証拠ですよ！'],
+  min: ['目標クリア！！ 先輩すごい！ まだいけるならもう少し！', 'はい目標達成です！ ここからはおまけですよ！'],
+  max: ['上限まで来ました！ 先輩、最強です！ おわってOK！', 'すごすぎます！ 今日はもう十分です！'],
+};
+const HOLD_ROBOT = { ready: ['開始します。'], go: ['キープしてください。'], mid: ['いい姿勢です。'], min: ['目標に到達しました。'], max: ['上限に到達しました。終了できます。'] };
+const HL = (k) => pick((isRobot() ? HOLD_ROBOT : HOLD_LINES)[k]);
+function holdView() {
+  const h = U.hold;
+  return `<div class="hold-screen" role="dialog" aria-label="${esc(EXERCISES[h.exId].name)}のタイマー">
+    <p class="hold-name">${esc(EXERCISES[h.exId].name)}・${h.i + 1}セット目</p>
+    <div class="hold-ring"><svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="88" class="st-trk"/><circle id="hdArc" cx="100" cy="100" r="88" class="st-arc" transform="rotate(-90 100 100)"/></svg>
+      <div class="st-center"><span id="hdCue" class="st-cue">準備</span><b id="hdBig" class="num">3</b><span class="st-unit">秒</span></div></div>
+    <p class="hold-goal">目標 <b class="num">${h.min}</b>${h.max > h.min ? `〜<b class="num">${h.max}</b>` : ''}秒</p>
+    <p id="hdLine" class="hold-line">${esc(h.line)}</p>
+    <button class="btn" data-act="holdStop">${IC.check(22)}おわる（記録する）</button>
+    <button class="hold-cancel" data-act="holdCancel">やめる</button>
+  </div>`;
+}
+function holdTick() {
+  const h = U.hold;
+  if (!h) { clearInterval(_holdTimer); _holdTimer = null; return; }
+  const el = (Date.now() - h.t0) / 1000;
+  const set = (id, v) => { const e = document.getElementById(id); if (e && e.textContent !== v) e.textContent = v; };
+  const line = (v) => { if (h.line === v) return; h.line = v; const e = document.getElementById('hdLine'); if (e) { e.textContent = v; e.classList.remove('pop'); void e.offsetWidth; e.classList.add('pop'); } };
+  if (el < 3) {
+    const c = 3 - Math.floor(el);
+    if (h.cd !== c) { h.cd = c; chime('tick'); }
+    set('hdBig', String(c)); set('hdCue', '準備');
+    return;
+  }
+  const sec = Math.floor(el - 3);
+  h.sec = sec;
+  if (!h.started) { h.started = true; chime('go'); line(HL('go')); }
+  set('hdBig', String(sec)); set('hdCue', sec >= h.max ? '上限到達！' : sec >= h.min ? '目標クリア！' : 'キープ');
+  const arc = document.getElementById('hdArc');
+  if (arc) { const c = 2 * Math.PI * 88; arc.style.strokeDasharray = c; arc.style.strokeDashoffset = String(c * (1 - Math.min(1, sec / h.max))); arc.classList.toggle('rest', sec >= h.min); }
+  if (sec === Math.floor(h.min / 2) && !h.midSaid) { h.midSaid = true; line(HL('mid')); }
+  if (sec >= h.min - 3 && sec < h.min && h.lastBeep !== sec) { h.lastBeep = sec; chime('tick'); }
+  if (sec >= h.min && !h.minHit) { h.minHit = true; chime('warn'); line(HL('min')); document.querySelector('.hold-screen')?.classList.add('hit'); }
+  if (sec >= h.max && !h.maxHit && h.max > h.min) { h.maxHit = true; chime('rest'); line(HL('max')); }
 }
 
 function sheetView() {
@@ -1403,17 +1457,21 @@ function sheetView() {
   const ex = S.active.exercises[S.active.idx];
   const e = EXERCISES[ex.exId];
   // 目標の範囲がすべて入るように（例：12〜15回 → 11〜16）
+  const sec = isSec(ex.exId);
   const lo = Math.max(1, ex.repMax ? ex.repMin - 1 : sh.reps - 2);
   const hi = ex.repMax ? Math.max(ex.repMax + 1, lo + 4) : sh.reps + 2;
-  const opts = Array.from({ length: Math.min(6, hi - lo + 1) }, (_, k) => lo + k);
+  // 秒の種目は5秒きざみ（例：30〜45秒 → 25・30・35・40・45・50）
+  const opts = sec ? Array.from({ length: 6 }, (_, k) => Math.max(5, Math.round(((ex.repMin || sh.reps) - 5) / 5) * 5) + k * 5)
+    : Array.from({ length: Math.min(6, hi - lo + 1) }, (_, k) => lo + k);
+  const uu = ru(ex.exId);
   return `<div class="sheet-scrim" data-act="closeSheet"></div>
   <section class="sheet" role="dialog" aria-label="${sh.i + 1}セット目の重さと回数">
     <div class="grab"></div>
-    <div style="display:flex;align-items:center;justify-content:space-between"><h2 style="font-size:17px">${sh.i + 1}セット目${e.kind === 'bodyweight' ? 'の回数・補助' : 'の重さ・回数'}</h2><span class="num sub" style="font-size:14px">目標 ${ex.repMax ? `${ex.repMin}–${ex.repMax}` : '限界まで'}</span></div>
+    <div style="display:flex;align-items:center;justify-content:space-between"><h2 style="font-size:17px">${sh.i + 1}セット目${sec ? 'の秒数' : e.kind === 'bodyweight' ? 'の回数・補助' : 'の重さ・回数'}</h2><span class="num sub" style="font-size:14px">目標 ${ex.repMax ? `${ex.repMin}–${ex.repMax}${sec ? '秒' : ''}` : '限界まで'}</span></div>
     <div style="display:flex;align-items:center;justify-content:space-between">
-      <button class="round" style="width:68px;height:68px;background:var(--soft)" data-act="sheetReps" data-d="-1" aria-label="1回減らす">${IC.minus(30)}</button>
-      <div style="display:flex;align-items:baseline;gap:6px"><b class="num" style="font-size:80px;line-height:1">${sh.reps}</b><span class="sub" style="font-size:18px;font-weight:700">回</span></div>
-      <button class="round" style="width:68px;height:68px;background:var(--soft)" data-act="sheetReps" data-d="1" aria-label="1回増やす">${IC.plus(30)}</button>
+      <button class="round" style="width:68px;height:68px;background:var(--soft)" data-act="sheetReps" data-d="${sec ? -5 : -1}" aria-label="${sec ? '5秒' : '1回'}減らす">${IC.minus(30)}</button>
+      <div style="display:flex;align-items:baseline;gap:6px"><b class="num" style="font-size:80px;line-height:1">${sh.reps}</b><span class="sub" style="font-size:18px;font-weight:700">${uu}</span></div>
+      <button class="round" style="width:68px;height:68px;background:var(--soft)" data-act="sheetReps" data-d="${sec ? 5 : 1}" aria-label="${sec ? '5秒' : '1回'}増やす">${IC.plus(30)}</button>
     </div>
     <div class="quick" style="grid-template-columns:repeat(${opts.length}, minmax(0, 1fr))">${opts.map((n) => `<button class="num" data-act="sheetSet" data-n="${n}" aria-pressed="${n === sh.reps}">${n}</button>`).join('')}</div>
     ${`<div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
@@ -1505,6 +1563,10 @@ function recordView() {
         <span style="flex:1;min-width:0;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" class="sub">${EXERCISES[id].name}</span>
         ${v.bestDate && daysBetween(v.bestDate, today()) <= 7 ? `<span class="acc">${IC.trophy(18)}</span>` : ''}
         <b class="num" style="font-size:17px">${esc(v.bestLabel)}</b></a>`).join('')}
+      <a href="#" data-act="openReview" class="row${reviewDue() ? ' rv-due' : ''}" style="border-bottom:1px solid var(--line)">
+        <span style="width:34px;height:34px;border-radius:10px;background:var(--soft);color:var(--accent);display:flex;align-items:center;justify-content:center;flex-shrink:0">${IC.chat(20)}</span>
+        <span style="flex:1;min-width:0"><span style="display:block;font-size:15px;font-weight:700">体の見直し</span><span class="sub" style="display:block;font-size:12px">${lastReview() ? (reviewDue() ? 'そろそろ見直しの時期です' : `前回 ${mdLabel(lastReview().date).md}・次は${mdLabel(addDays(lastReview().date, REVIEW_EVERY)).md}ごろ`) : '写真からメニューと食事を見直す'}</span></span>
+        ${reviewDue() ? '<span class="rv-badge">おすすめ</span>' : ''}<span class="sub">${IC.chevR()}</span></a>
       <a href="#" data-act="openPage" data-page="photos" class="row" style="border-bottom:1px solid var(--line)">
         <span style="width:34px;height:34px;border-radius:10px;background:var(--soft);color:var(--accent);display:flex;align-items:center;justify-content:center;flex-shrink:0">${IC.camera(20)}</span>
         <span style="flex:1;font-size:15px;font-weight:700">体型写真</span>
@@ -1668,11 +1730,214 @@ function photosView() {
     <div style="display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:12px;background:var(--mute);font-size:13px" class="sub">${IC.sun1()}週1回・起床後・同じ場所と照明で撮ろう</div>
     <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
       <label class="btn" style="font-size:17px">${IC.camera()}撮影<input type="file" accept="image/*" data-file="photo" hidden></label>
-      <button class="btn softbtn" style="font-size:17px" data-act="sharePhotos" ${cur ? '' : 'disabled'}>${IC.chat(22)}相談</button>
+      <button class="btn softbtn" style="font-size:17px" data-act="openReview">${IC.chat(22)}見直す</button>
     </div>
     ${list.length ? `<h2 class="sectitle">これまで</h2>
     <div class="strip">${list.slice(-10).map((p) => `<button data-act="photoSel" data-id="${p.id}" aria-pressed="${cur && p.id === cur.id}"><span class="th"><img src="${p.url}" alt=""></span><span class="num">${mdLabel(p.date).md}</span></button>`).join('')}</div>
     ${cur ? `<button data-act="delPhoto" class="sub" style="font-size:13px;min-height:44px;align-self:flex-start">${IC.trash(16)} 選んでいる写真を削除</button>` : ''}` : ''}
+  </div></div>`;
+}
+
+/* ---------- 体の見直し（写真 → Claudeに相談 → 返事を貼って反映） ---------- */
+const REVIEW_EVERY = 14; // 見直しの目安（日）
+const lastReview = () => (S.reviews && S.reviews.length ? S.reviews[S.reviews.length - 1] : null);
+function reviewDue() { const r = lastReview(); return !r || daysBetween(r.date, today()) >= REVIEW_EVERY; }
+// 直近の週平均（最新の記録の日から7日ごとにさかのぼる）
+function weekAvgs(n = 4) {
+  const l = latestWeight();
+  const end = l ? l.date : today();
+  return Array.from({ length: n }, (_, i) => { const e = addDays(end, -7 * i); return { from: addDays(e, -6), to: e, avg: avgWeight(e) }; }).reverse();
+}
+function weekAvgsText() {
+  return weekAvgs(4).map((w) => `${mdLabel(w.from).md}〜${mdLabel(w.to).md}：${w.avg != null ? fmt1(w.avg) + 'kg' : '記録なし'}`).join('\n');
+}
+function mealAvg(days = 7) {
+  let n = 0;
+  const t = { kcal: 0, p: 0, f: 0, c: 0 };
+  for (let i = 1; i <= days; i++) {
+    const k = addDays(today(), -i);
+    if (!hasMeal(k)) continue;
+    const x = dayTotals(k); n++;
+    t.kcal += x.kcal; t.p += x.p; t.f += x.f; t.c += x.c;
+  }
+  return n ? { n, kcal: t.kcal / n, p: t.p / n, f: t.f / n, c: t.c / n } : null;
+}
+// 写真：向きごとに「最新」と「前回の見直しのころ（なければ約4週間前）」
+function reviewPhotos() {
+  const r = lastReview();
+  return ['front', 'side'].map((pose) => {
+    const list = PHOTOS.filter((p) => p.pose === pose);
+    const cur = list[list.length - 1] || null;
+    if (!cur) return { pose, cur: null, base: null };
+    const older = list.filter((p) => p.date < cur.date);
+    const want = r && r.date < cur.date ? r.date : addDays(cur.date, -28);
+    const base = older.length ? older.reduce((a, b) => (Math.abs(daysBetween(b.date, want)) < Math.abs(daysBetween(a.date, want)) ? b : a)) : null;
+    return { pose, cur, base };
+  });
+}
+const REVIEW_FORMAT = () => `最後に、アプリにそのまま反映できるように、下の形で【アプリ反映用】を書いて。変えないところは書かなくてOK。
+【アプリ反映用】
+■変更（小さな変更。1行に1つ）
+追加：メニュー名 / 種目名 / セット数 / 回数（6-8、秒なら30-45秒、限界）/ 部位（胸・肩・背中・腕・脚・腹筋）/ 種類（バーベル・ダンベル・マシン・自重）/ 最初の重さkg（自重は0）/ ポイント
+削除：メニュー名 / 種目名
+変更：メニュー名 / 種目名 / セット数 / 回数
+ポイント：種目名 / フォームなどのひとこと
+■メニュー（大きく作り直すときだけ。作り直すメニューだけ）
+【${MENUS[0] ? MENUS[0].name : '上半身A'}】
+種目名 / セット数 / 回数 / 部位 / 種類 / 重さkg / ポイント
+■食事
+目標カロリー：今より ±○kcal（変えないなら ±0）
+■ポイント（今回決めたこと。3つまで）
+・…
+メニュー名は「${MENUS.map((m) => m.name).join('」「')}」のどれかで書いて。`;
+function reviewBody() {
+  const t = targets();
+  const ma = mealAvg(7);
+  const r = lastReview();
+  const wk = S.workouts.filter((w) => w.date >= addDays(today(), -13)).length;
+  const sd = Object.keys(S.stretchLog || {}).filter((k) => k >= addDays(today(), -13)).length;
+  const ph = reviewPhotos().filter((x) => x.cur).map((x) => `${x.pose === 'front' ? '正面' : '横'}：${x.base ? `${mdLabel(x.base.date).md} → ` : ''}${mdLabel(x.cur.date).md}`).join('、');
+  return `【目標カロリーの調整】今はアプリの計算に${t.adj >= 0 ? '+' : ''}${t.adj}kcalしている
+【週平均体重（古い順）】
+${weekAvgsText()}
+【食事】直近7日のうち記録した${ma ? ma.n : 0}日の平均：${ma ? `${fmtNum(ma.kcal)}kcal・P${Math.round(ma.p)}g・F${Math.round(ma.f)}g・C${Math.round(ma.c)}g` : '記録なし'}
+【トレーニング】直近2週間で${wk}回・朝ストレッチ${sd}日
+【今のメニュー】
+${menusText()}${r ? `\n【前回の見直し（${mdLabel(r.date).md}）で決めたこと】\n${(r.points || []).map((x) => '・' + x).join('\n') || '・なし'}` : ''}
+
+【写真】${ph || '（このあと添付します）'}（各向き、古い順。力を抜いた状態）
+添付した体型写真を見て、前回と比べた変化を部位ごとに教えて。そのうえで、トレーニングと食事の調整を提案して。
+
+${REVIEW_FORMAT()}`;
+}
+const reviewText = () => `${persona('trainer')}\n\n${profileLine()}\n\n${reviewBody()}`;
+
+// 返事から反映する内容を読み取る
+function parseReview(raw) {
+  const t = normPaste(raw);
+  const menus = cloneMenus(MENUS).map((m) => ({ ...m, items: menuItems(m).map((x) => [...x]) }));
+  const changes = [];
+  let menuChanged = false;
+  const full = parseMenuText(raw, menus);
+  Object.keys(full).forEach((k) => { menus[k].items = full[k]; menuChanged = true; changes.push(`${menus[k].name}を作り直し（${full[k].length}種目）`); });
+  const exLabel = (it) => `${it[1]}セット・${it[3] ? `${it[2] === it[3] ? it[3] : `${it[2]}–${it[3]}`}${ru(it[0])}` : '限界まで'}`;
+  t.split(/\n/).forEach((line0) => {
+    const m = line0.trim().replace(/^[・\-•*]\s*/, '').match(/^(追加|削除|変更|ポイント)\s*[：:]\s*(.+)$/);
+    if (!m) return;
+    const cells = splitCells(m[2]);
+    if (m[1] === 'ポイント') {
+      const id = findExByName(cells[0] || '');
+      const note = cells.slice(1).join(' / ').replace(/(\d)-(\d)/g, '$1〜$2');
+      if (!id || !note) return;
+      let hit = 0;
+      menus.forEach((mm) => mm.items.forEach((it) => { if (it[0] === id) { it[4] = note; hit++; } }));
+      if (hit) { menuChanged = true; changes.push(`${EXERCISES[id].name}にポイント「${note}」`); }
+      return;
+    }
+    const mi = findMenuIn(menus, cells[0] || '');
+    if (mi < 0) return;
+    const mm = menus[mi];
+    if (m[1] === '追加') {
+      const item = parseExRow(cells.slice(1));
+      if (!item) return;
+      const j = mm.items.findIndex((it) => it[0] === item[0]);
+      if (j >= 0) mm.items[j] = item; else mm.items.push(item);
+      menuChanged = true;
+      changes.push(`${mm.name}：${EXERCISES[item[0]].name}を${j >= 0 ? '変更' : '追加'}（${exLabel(item)}）`);
+    } else {
+      const id = findExByName(cells[1] || '');
+      const j = id ? mm.items.findIndex((it) => it[0] === id) : -1;
+      if (j < 0) return;
+      if (m[1] === '削除') { mm.items.splice(j, 1); menuChanged = true; changes.push(`${mm.name}：${EXERCISES[id].name}を外す`); return; }
+      const it = mm.items[j];
+      const sets = parseInt(cells[2], 10);
+      if (sets > 0) it[1] = sets;
+      if (cells[3]) {
+        const rr = cells[3].match(/(\d+)\s*-\s*(\d+)/);
+        if (rr) { it[2] = +rr[1]; it[3] = +rr[2]; } else if (/限界/.test(cells[3])) { it[2] = 0; it[3] = 0; } else { const r1 = cells[3].match(/\d+/); if (r1) it[2] = it[3] = +r1[0]; }
+      }
+      menuChanged = true;
+      changes.push(`${mm.name}：${EXERCISES[id].name}を${exLabel(it)}に`);
+    }
+  });
+  // 目標カロリー
+  let kcal = null;
+  const km = String(raw || '').replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0)).match(/目標カロリー[^\n]*?([+＋\-−ー±]?)\s*(\d{1,4})\s*kcal/i);
+  if (km) { const v = +km[2]; kcal = /[\-−ー]/.test(km[1]) ? -v : km[1] === '±' ? 0 : v; }
+  // 今回決めたこと
+  const points = [];
+  const lines = t.split(/\n/);
+  const pi = lines.findIndex((l) => /^■\s*ポイント/.test(l.trim()));
+  if (pi >= 0) {
+    for (let i = pi + 1; i < lines.length && points.length < 5; i++) {
+      const l = lines[i].trim();
+      if (/^■|^【/.test(l)) break;
+      const mm = l.match(/^[・\-•*]\s*(.+)$/) || l.match(/^\d+[.)．、]\s*(.+)$/);
+      if (mm && mm[1] !== '…') points.push(mm[1]);
+    }
+  }
+  if (menuChanged) menus.forEach((mm) => { if (!mm.items.length) menuChanged = false; });
+  return { menus, changes, menuChanged, kcal, points };
+}
+
+function reviewView() {
+  const rv = U.review || {};
+  const r = lastReview();
+  const t = targets();
+  const ph = reviewPhotos();
+  const has = ph.some((x) => x.cur);
+  const fresh = ph.every((x) => x.cur && daysBetween(x.cur.date, today()) <= 3);
+  const tile = (x) => `<div class="rv-ph">
+      <div class="rv-img">${x.cur ? `<img src="${x.cur.url}" alt="">` : IC.person(40)}</div>
+      <span>${x.pose === 'front' ? '正面' : '横'}${x.cur ? `<b class="num">${mdLabel(x.cur.date).md}</b>` : ''}</span>
+      <label class="rv-shot">${IC.camera(16)}撮る<input type="file" accept="image/*" data-file="photo" data-pose="${x.pose}" hidden></label></div>`;
+  const plan = rv.plan;
+  const preview = plan ? `<section class="rv-preview" aria-label="反映する内容">
+      <h2 class="sectitle" style="margin:0">反映する内容</h2>
+      ${plan.changes.length || plan.kcal != null || plan.points.length ? `<ul>
+        ${plan.changes.map((c) => `<li>${IC.check(16)}${esc(c)}</li>`).join('')}
+        ${plan.kcal != null ? `<li>${IC.check(16)}目標カロリー：${plan.kcal === 0 ? 'そのまま' : `${plan.kcal > 0 ? '+' : '−'}${Math.abs(plan.kcal)}kcal（${fmtNum(t.kcal)} → ${fmtNum(t.kcal + plan.kcal)}kcal）`}</li>` : ''}
+        ${plan.points.length ? `<li>${IC.check(16)}今回決めたこと ${plan.points.length}つを保存</li>` : ''}
+      </ul>` : '<p class="sub" style="font-size:13px;margin:0">反映できる内容が見つかりませんでした。Claudeの返事の最後に【アプリ反映用】があるか確かめてください。</p>'}
+      ${plan.points.length ? `<div class="rv-points">${plan.points.map((p) => `<p>・${esc(p)}</p>`).join('')}</div>` : ''}
+      <div class="g2"><button class="btn ghost" data-act="reviewCancel">やめる</button><button class="btn" data-act="reviewApply" ${plan.changes.length || plan.kcal != null || plan.points.length ? '' : 'disabled'}>反映する</button></div>
+    </section>` : '';
+  return `<div class="page" data-p="review"><div class="inner">
+    <div class="head" style="justify-content:flex-start"><button class="iconbtn" data-act="closePage" aria-label="戻る" style="margin-left:-10px">${IC.chevL(24)}</button><h1>体の見直し</h1></div>
+    ${r ? `<section class="rv-now">
+      <div style="display:flex;justify-content:space-between;align-items:baseline"><b>今の方針</b><span class="sub" style="font-size:12px">${mdLabel(r.date).md}に決定・次は${mdLabel(addDays(r.date, REVIEW_EVERY)).md}ごろ</span></div>
+      ${(r.points || []).length ? r.points.map((p) => `<p>・${esc(p)}</p>`).join('') : '<p class="sub">メモはありません</p>'}
+      ${t.adj ? `<p class="sub" style="font-size:12px">目標カロリーの調整：${t.adj > 0 ? '+' : '−'}${Math.abs(t.adj)}kcal</p>` : ''}
+    </section>` : `<p class="sub" style="font-size:13px;line-height:1.7;margin:0">2週間に1回くらい、体型写真をClaudeに見てもらって、メニューと食事を見直します。返事を貼り付けるだけで、アプリに反映できます。</p>`}
+
+    <section class="rv-step"><div class="rv-no">1</div><div class="rv-body">
+      <h2>写真をそろえる</h2>
+      <p class="sub">起きてすぐ・力を抜いた状態・同じ場所と照明で${fresh ? '' : '。今日の写真を撮っておきましょう'}</p>
+      <div class="rv-phs">${ph.map(tile).join('')}</div>
+    </div></section>
+
+    <section class="rv-step"><div class="rv-no">2</div><div class="rv-body">
+      <h2>Claudeに相談する</h2>
+      <p class="sub">週平均体重・食事の平均・今のメニュー・前回決めたことを、相談文に自動で入れます</p>
+      <button class="btn" data-act="reviewShare" ${has ? '' : 'disabled'}>${IC.chat(20)}写真と相談文を送る</button>
+      <p class="sub" style="font-size:12px;margin:-2px 0 0">共有の一覧からClaudeを選んでください。相談文はコピーしてあるので、文章が入っていなければ貼り付けて送ってください。</p>
+      ${chatUrl('trainer') ? `<button class="btn softbtn sm" data-act="reviewSame">いつものチャットで相談</button>
+      <p class="sub" style="font-size:12px;margin:-2px 0 0">写真は先に「写真を保存」でカメラロールに入れておくと、チャットで添付できます。</p>
+      <button class="sub rv-link" data-act="reviewSavePhotos" ${has ? '' : 'disabled'}>${IC.download ? IC.download(16) : ''}写真を保存</button>` : ''}
+      <button class="sub rv-link" data-act="reviewCopy">${IC.paste(16)}相談文だけコピー</button>
+    </div></section>
+
+    <section class="rv-step"><div class="rv-no">3</div><div class="rv-body">
+      <h2>返事をアプリに反映</h2>
+      <p class="sub">Claudeの返事をまるごとコピーして、下のボタンを押してください</p>
+      <button class="btn softbtn" data-act="reviewPaste">${IC.paste(20)}返事を貼り付け</button>
+      ${rv.box ? `<textarea data-rv="paste" rows="6" placeholder="Claudeの返事をここに貼り付けてください" style="height:150px">${esc(rv.text || '')}</textarea><button class="btn sm" data-act="reviewParse">読み取る</button>` : ''}
+      ${preview}
+    </div></section>
+
+    <h2 class="sectitle">週平均体重</h2>
+    <div class="list">${weekAvgs(4).slice().reverse().map((w) => `<div><span style="flex:1;font-size:14px" class="num">${mdLabel(w.from).md}〜${mdLabel(w.to).md}</span><b class="num" style="font-size:17px">${w.avg != null ? fmt1(w.avg) : '—'}</b><span class="sub" style="font-size:12px">kg</span></div>`).join('')}</div>
+    <button class="sub rv-link" data-act="reviewCopyWeights">${IC.paste(16)}週平均をコピー</button>
   </div></div>`;
 }
 
@@ -1740,7 +2005,7 @@ function progressView() {
       </div>
       ${bw ? '' : `<h2 class="sectitle" style="margin-top:6px">重量（週ごとの最大）</h2>${progressChart(data, 'weight', 'kg', 170, false)}`}
       <h2 class="sectitle" style="margin-top:6px">${bw ? '回数（週ごとの最多）' : 'その重量での回数'}</h2>
-      ${progressChart(data, 'reps', '回', bw ? 170 : 110, true)}
+      ${progressChart(data, 'reps', ru(exId), bw ? 170 : 110, true)}
     </section>
     <h2 class="sectitle">これまでの記録</h2>
     <div class="list">${sess.slice().reverse().slice(0, 12).map((s) => `<div>
@@ -1828,8 +2093,9 @@ function menuEditView() {
         <button class="iconbtn" data-act="meDel" data-i="${i}" aria-label="${esc(e.name)}を外す">${IC.close(18)}</button></div>
       <div class="me-nums">
         <label><input class="num" type="number" inputmode="numeric" data-me="${i}:1" value="${it[1]}" aria-label="${esc(e.name)}のセット数"><span>セット</span></label>
-        <label><input class="num" type="number" inputmode="numeric" data-me="${i}:2" value="${it[2] || ''}" placeholder="${bw ? '限界' : '0'}" aria-label="回数の下限"><span>〜</span><input class="num" type="number" inputmode="numeric" data-me="${i}:3" value="${it[3] || ''}" placeholder="${bw ? '限界' : '0'}" aria-label="回数の上限"><span>回</span></label>
-      </div></div>`;
+        <label><input class="num" type="number" inputmode="numeric" data-me="${i}:2" value="${it[2] || ''}" placeholder="${bw ? '限界' : '0'}" aria-label="回数の下限"><span>〜</span><input class="num" type="number" inputmode="numeric" data-me="${i}:3" value="${it[3] || ''}" placeholder="${bw ? '限界' : '0'}" aria-label="回数の上限"><span>${ru(it[0])}</span></label>
+      </div>
+      <input class="me-note" data-me="${i}:4" value="${esc(it[4] || '')}" placeholder="ポイント（例：下ろすときに2〜3秒）" aria-label="${esc(e.name)}のポイント"></div>`;
   }).join('');
   const vs = menuVersions();
   const hist = vs.map((v, i) => [v, i]).reverse().map(([v, i]) => {
@@ -1887,38 +2153,55 @@ function meAddView() {
     <div class="g2"><button class="btn ghost" data-act="meAddClose">やめる</button><button class="btn" data-act="meAddDo">追加</button></div>
   </section>`;
 }
+// メニュー名で探す（「上半身A」と「上半身A（胸・肩）」のどちらの書き方でも見つける）
+function findMenuIn(menus, str) {
+  const n = normName(str);
+  if (!n) return -1;
+  return menus.findIndex((m) => m.name && (n.includes(normName(m.name)) || (n.length >= 3 && normName(m.name).includes(n))));
+}
 // Claudeの返事から「【上半身A】 種目 / セット / 回数 / 部位 / 種類 / 重さ」を読み取る
+const normPaste = (raw) => String(raw || '').replace(/[０-９．]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0)).replace(/[～〜−–—]/g, '-').replace(/\*\*/g, '');
+const splitCells = (line) => line.replace(/^\s*(?:[-・*•]|\d+[.)．、])\s*/, '').split(/\s*[/／｜|]\s*/).map((x) => x.trim()).filter(Boolean);
+// 「種目名 / セット / 回数 / 部位 / 種類 / 重さ / ポイント」の1行を、メニューの1項目にする
+function parseExRow(cells) {
+  if (cells.length < 3) return null;
+  const sets = parseInt(cells[1], 10);
+  if (!(sets > 0)) return null;
+  let repMin = 0, repMax = 0;
+  const secs = /秒/.test(cells[2]);
+  const note = (cells[6] || '').replace(/^(なし|ー|-|—|空)$/, '').replace(/(\d)-(\d)/g, '$1〜$2');
+  const rr = cells[2].match(/(\d+)\s*-\s*(\d+)/);
+  if (rr) { repMin = +rr[1]; repMax = +rr[2]; } else if (!/限界/.test(cells[2])) { const r1 = cells[2].match(/\d+/); if (r1) repMin = repMax = +r1[0]; }
+  const name = cells[0].replace(/^[-・*•\s]+/, '');
+  if (!name) return null;
+  let id = findExByName(name);
+  if (!id) {
+    const pt = cells[3] || '';
+    const part = /胸/.test(pt) ? 'chest' : /肩/.test(pt) ? 'shoulder' : /背/.test(pt) ? 'back' : /腕|二頭|三頭/.test(pt) ? 'arm' : /腹|体幹/.test(pt) ? 'abs' : /脚|足|尻|もも|ふくらはぎ/.test(pt) ? 'legs' : 'chest';
+    const kd = cells[4] || '';
+    const kind = /バーベル/.test(kd) ? 'barbell' : /ダンベル/.test(kd) ? 'dumbbell' : /自重/.test(kd) ? 'bodyweight' : 'machine';
+    id = addCustomEx({ name, part, kind: secs ? 'bodyweight' : kind, start: parseFloat(cells[5]), unit: secs ? 'sec' : undefined });
+  }
+  if (EXERCISES[id].kind !== 'bodyweight' && !repMax) { repMin = repMin || 8; repMax = repMax || repMin; }
+  return note ? [id, sets, repMin, repMax, note] : [id, sets, repMin, repMax];
+}
+// Claudeの返事から「【上半身A】」の見出しのあとのメニューを読み取る（作り直すメニューだけ）
 function parseMenuText(raw, menus) {
-  const t = raw.replace(/[０-９．]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0)).replace(/[～〜−–—]/g, '-').replace(/\*\*/g, '');
-  const findMenu = (str) => { const n = normName(str); return menus.findIndex((m) => m.name && n.includes(normName(m.name))); };
+  const findMenu = (str) => findMenuIn(menus, str);
   const out = {};
   let cur = null;
-  t.split(/\n/).forEach((line0) => {
+  normPaste(raw).split(/\n/).forEach((line0) => {
     const line = line0.trim();
     if (!line) return;
+    if (/^■/.test(line)) { cur = null; return; }
+    if (/^(追加|削除|変更|ポイント)\s*[：:]/.test(line)) return;
     const sep = /[/／｜|]/.test(line);
-    const h = line.match(/【(.+?)】/) || (!sep && line.length < 30 && line.match(/^#*\s*(.+)$/));
+    const h = line.match(/【(.+?)】/) || (!sep && line.length < 30 && !/^[・\-•*]/.test(line) && line.match(/^#*\s*(.+)$/));
     if (h && findMenu(h[1]) >= 0) { cur = findMenu(h[1]); out[cur] = []; return; }
     if (cur == null || !sep) return;
-    const cells = line.replace(/^\s*(?:[-・*•]|\d+[.)．、])\s*/, '').split(/\s*[/／｜|]\s*/).map((x) => x.trim()).filter(Boolean);
-    if (cells.length < 3) return;
-    const sets = parseInt(cells[1], 10);
-    if (!(sets > 0)) return;
-    let repMin = 0, repMax = 0;
-    const rr = cells[2].match(/(\d+)\s*-\s*(\d+)/);
-    if (rr) { repMin = +rr[1]; repMax = +rr[2]; } else if (!/限界/.test(cells[2])) { const r1 = cells[2].match(/\d+/); if (r1) repMin = repMax = +r1[0]; }
-    const name = cells[0].replace(/^[-・*•\s]+/, '');
-    let id = findExByName(name);
-    if (!id) {
-      const pt = cells[3] || '';
-      const part = /胸/.test(pt) ? 'chest' : /肩/.test(pt) ? 'shoulder' : /背/.test(pt) ? 'back' : /腕|二頭|三頭/.test(pt) ? 'arm' : /腹/.test(pt) ? 'abs' : /脚|足|尻|もも|ふくらはぎ/.test(pt) ? 'legs' : 'chest';
-      const kd = cells[4] || '';
-      const kind = /バーベル/.test(kd) ? 'barbell' : /ダンベル/.test(kd) ? 'dumbbell' : /自重/.test(kd) ? 'bodyweight' : 'machine';
-      id = addCustomEx({ name, part, kind, start: parseFloat(cells[5]) });
-    }
-    if (out[cur].some((it) => it[0] === id)) return;
-    if (EXERCISES[id].kind !== 'bodyweight' && !repMax) { repMin = repMin || 8; repMax = repMax || repMin; }
-    out[cur].push([id, sets, repMin, repMax]);
+    const item = parseExRow(splitCells(line));
+    if (!item || out[cur].some((it) => it[0] === item[0])) return;
+    out[cur].push(item);
   });
   Object.keys(out).forEach((k) => { if (!out[k].length) delete out[k]; });
   return out;
@@ -2037,6 +2320,7 @@ function pageView() {
     case 'progress': return progressView();
     case 'settings': return settingsView();
     case 'menuEdit': return menuEditView();
+    case 'review': return reviewView();
     case 'myMeals': return myMealsView();
     case 'editSet': return editSetView();
     case 'editFood': return editFoodView();
@@ -2063,10 +2347,10 @@ function totalsText(key) {
 }
 // 今のメニュー（4つとも）
 function menusText() {
-  return MENUS.map((m) => `【${m.name}】\n` + planFor(m).map((p) => `${EXERCISES[p.exId].name} ${EXERCISES[p.exId].kind === 'bodyweight' ? bwLabel(p.weight) : fmtKg(p.weight) + 'kg'} ${p.sets}×${p.repMax ? `${p.repMin}-${p.repMax}` : '限界'}`).join('\n')).join('\n');
+  return MENUS.map((m) => `【${m.name}】\n` + planFor(m).map((p) => `${EXERCISES[p.exId].name} ${EXERCISES[p.exId].kind === 'bodyweight' ? bwLabel(p.weight) : fmtKg(p.weight) + 'kg'} ${p.sets}×${p.repMax ? `${p.repMin}-${p.repMax}${isSec(p.exId) ? '秒' : ''}` : '限界'}${p.note ? `（ポイント：${p.note}）` : ''}`).join('\n')).join('\n');
 }
 // アプリの「メニューの編集」に貼り付けられる形で書いてもらう
-const MENU_FORMAT = () => `メニューを変えたほうがよければ、最後に、アプリに貼り付けられるように次の形で新しいメニューを書いて（1行に1種目。変えないメニューは書かなくてOK）。\n【${MENUS.map((m) => m.name).join('】【')}】のどれかの見出しのあとに、\n種目名 / セット数 / 回数（例 6-8。自重で限界までなら「限界」）/ 部位（胸・肩・背中・腕・脚・腹筋）/ 種類（バーベル・ダンベル・マシン・自重）/ 最初の重さkg（自重は0）\n例：ベンチプレス / 3 / 6-8 / 胸 / バーベル / 57.5`;
+const MENU_FORMAT = () => `メニューを変えたほうがよければ、最後に、アプリに貼り付けられるように次の形で新しいメニューを書いて（1行に1種目。変えないメニューは書かなくてOK）。\n【${MENUS.map((m) => m.name).join('】【')}】のどれかの見出しのあとに、\n種目名 / セット数 / 回数（例 6-8。秒なら 30-45秒。自重で限界までなら「限界」）/ 部位（胸・肩・背中・腕・脚・腹筋）/ 種類（バーベル・ダンベル・マシン・自重）/ 最初の重さkg（自重は0）/ ポイント（なければ空でOK）\n例：ベンチプレス / 3 / 6-8 / 胸 / バーベル / 57.5 / 肩甲骨を寄せたまま`;
 
 // 相談の内容：記録（共通の前置き）＋ 選んだ相談テーマの質問
 function buildAsk(who) {
@@ -2106,7 +2390,7 @@ function buildAsk(who) {
         {
           label: '体型写真からトレーニングを見直したい',
           note: 'チャットを開いたら、体型の写真（正面・横・後ろなど）を添付してから送ってね',
-          q: `添付した体型写真を見て、トレーニングを見直したい。\n・今の体つきを、部位ごと（胸・肩・背中・腕・脚・お腹）に短く評価して\n・目標の体に近づくために、優先して伸ばしたい部位を順番に教えて\n・下の今のメニューで、変えたほうがいい点（種目・セット数・回数）を教えて\n・写真が何枚かあるときは、全部見て判断して。前の写真もあれば、変化も教えて\n\n【今のメニュー】\n${menusText()}\n\n${MENU_FORMAT()}`,
+          q: reviewBody(),
         },
       ],
     };
@@ -2654,6 +2938,86 @@ const A = {
       swapImg(img, src, 'cimg' + motionCls(sel[1], src, next));
     }
   },
+  holdStart() {
+    const a = S.active;
+    const ex = a.exercises[a.idx];
+    const i = ex.sets.findIndex((s) => !s.done);
+    if (i < 0) return;
+    audioUnlock(); keepAwake(true);
+    const min = ex.repMin || ex.sets[i].reps || 30;
+    U.hold = { exId: ex.exId, i, min, max: Math.max(min, ex.repMax || min), t0: Date.now(), sec: 0, line: HL('ready') };
+    render();
+    clearInterval(_holdTimer); _holdTimer = setInterval(holdTick, 200); holdTick();
+  },
+  holdStop() {
+    const h = U.hold;
+    clearInterval(_holdTimer); _holdTimer = null;
+    U.hold = null;
+    if (!h || !h.started || h.sec < 1) { render(); return; }
+    const ex = S.active.exercises[S.active.idx];
+    if (ex.sets[h.i] && !ex.sets[h.i].done) ex.sets[h.i].reps = h.sec;
+    A.doneSet();
+  },
+  holdCancel() { clearInterval(_holdTimer); _holdTimer = null; U.hold = null; render(); },
+  openReview() { U.page = 'review'; U.review = null; render(); window.scrollTo(0, 0); },
+  async reviewShare() {
+    const text = reviewText();
+    await copyText(text);
+    const files = [];
+    reviewPhotos().forEach((x) => [x.base, x.cur].filter(Boolean).forEach((p) => files.push(new File([p.blob], `${x.pose === 'front' ? 'front' : 'side'}-${p.date}.jpg`, { type: 'image/jpeg' }))));
+    if (files.length && navigator.canShare && navigator.canShare({ files })) {
+      try { await navigator.share({ files, text }); toast(R('相談文もコピーしてあります。返事が来たら、3の「返事を貼り付け」へ！', '相談文もコピーしました。返事が来たら3へ進んでください')); } catch (e) { /* キャンセル */ }
+    } else {
+      openClaude(text);
+      toast(R('写真はClaudeで添付してくださいね', '写真はClaudeで添付してください'));
+    }
+  },
+  async reviewSavePhotos() {
+    const files = [];
+    reviewPhotos().forEach((x) => [x.base, x.cur].filter(Boolean).forEach((p) => files.push(new File([p.blob], `${x.pose}-${p.date}.jpg`, { type: 'image/jpeg' }))));
+    if (files.length && navigator.canShare && navigator.canShare({ files })) {
+      try { await navigator.share({ files }); } catch (e) { /* キャンセル */ }
+    } else toast('この端末では保存できませんでした');
+  },
+  reviewSame() {
+    const url = chatUrl('trainer');
+    copyText(`${profileLine()}\n\n${reviewBody()}`);
+    toast(R('相談文をコピーしました。チャットに貼り付けて、写真を添付して送ってくださいね', '相談文をコピーしました。貼り付けて写真を添付してください'));
+    const w = window.open(url, '_blank');
+    if (!w) location.href = url;
+  },
+  reviewCopy() { copyText(reviewText()); toast('相談文をコピーしました'); },
+  reviewCopyWeights() { copyText(`【週平均体重（古い順）】\n${weekAvgsText()}`); toast('週平均をコピーしました'); },
+  async reviewPaste() {
+    let raw = '';
+    try { raw = await navigator.clipboard.readText(); } catch (e) { /* 読めないときは貼り付け欄を出す */ }
+    if (!raw) { U.review = { ...(U.review || {}), box: true }; render(); return; }
+    U.review = { text: raw, plan: parseReview(raw) };
+    render();
+    document.querySelector('.rv-preview')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  },
+  reviewParse() {
+    const raw = (U.review && U.review.text) || '';
+    if (!raw.trim()) { toast('返事を貼り付けてください'); return; }
+    U.review = { text: raw, plan: parseReview(raw) };
+    render();
+  },
+  reviewCancel() { U.review = null; render(); },
+  reviewApply() {
+    const plan = U.review && U.review.plan;
+    if (!plan) return;
+    if (plan.menuChanged) saveMenuVersion(plan.menus, '体型写真から見直し');
+    if (plan.kcal) S.settings.kcalAdj = (Number(S.settings.kcalAdj) || 0) + plan.kcal;
+    if (!S.reviews) S.reviews = [];
+    const rec = { date: today(), points: plan.points, kcal: plan.kcal, changes: plan.changes };
+    const last = lastReview();
+    if (last && last.date === today()) S.reviews[S.reviews.length - 1] = { ...rec, points: rec.points.length ? rec.points : last.points };
+    else S.reviews.push(rec);
+    save();
+    U.review = null; U.said = {}; _msgCache = {};
+    render(); window.scrollTo(0, 0);
+    toast(R(`反映しました！ 先輩、ここまで来てるの正直えらいです。次の見直しは${mdLabel(addDays(today(), REVIEW_EVERY)).md}ごろですよ！`, `反映しました。次の見直しは${mdLabel(addDays(today(), REVIEW_EVERY)).md}ごろです。`));
+  },
   openMenuEdit(d) {
     U.meBack = d.back || 'train';
     const ci = MENUS.indexOf(currentMenu());
@@ -3145,10 +3509,11 @@ function bindEvents() {
       if (k === 'memo') me.memo = el.value;
       else {
         if (k === 'name') me.menus[me.tab].name = el.value;
-        else { const [i, f] = k.split(':').map(Number); me.menus[me.tab].items[i][f] = Number(el.value) || 0; }
+        else { const [i, f] = k.split(':').map(Number); me.menus[me.tab].items[i][f] = f === 4 ? el.value.trim() : Number(el.value) || 0; }
         if (!me.dirty) { me.dirty = true; const b = document.querySelector('[data-act="meSave"]'); if (b) b.disabled = false; }
       }
     }
+    if (el.dataset.rv && U.review) U.review.text = el.value;
     if (el.dataset.mx && U.menuEdit) {
       if (el.dataset.mx === 'paste') U.menuEdit.pasteText = el.value;
       else if (U.menuEdit.add && el.dataset.mx !== 'pick') U.menuEdit.add[el.dataset.mx] = el.value;
@@ -3182,7 +3547,7 @@ function bindEvents() {
       const v = Number(el.value);
       if (!Number.isNaN(v) && v > 0) { S.settings[el.dataset.set] = v; save(); render(); }
     }
-    if (el.dataset.file) { const f = el.files && el.files[0]; el.value = ''; handleFile(el.dataset.file, f).then(render); }
+    if (el.dataset.file) { if (el.dataset.pose) U.pose = el.dataset.pose; const f = el.files && el.files[0]; el.value = ''; handleFile(el.dataset.file, f).then(render); }
   });
   // 休憩タイマー
   setInterval(() => {

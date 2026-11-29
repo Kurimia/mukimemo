@@ -665,3 +665,42 @@ details.othersets[open] summary::after { content: '▴'; }
 .st-entry-ico { width: 36px; height: 36px; flex: none; border-radius: 12px; background: #fff; color: #E2457D; display: flex; align-items: center; justify-content: center; }
 .st-entry.done .st-entry-ico { background: #E2457D; color: #fff; }
 @media (prefers-reduced-motion: reduce) { .stretch-screen, .st-introchar, .st-done-title, .st-medal, .st-ring.boing { animation: none !important; } }
+/* 種目のポイント */
+.me-note { margin-left: 32px; width: calc(100% - 32px); height: 38px; border: 1px dashed var(--line); border-radius: 10px; padding: 0 10px; font-size: 13px; background: transparent; color: var(--text); }
+.ex-note { margin: 0; display: flex; gap: 8px; align-items: baseline; padding: 10px 12px; border-radius: 12px; background: var(--soft); font-size: 13px; line-height: 1.6; }
+.ex-note b { flex: none; font-size: 11px; color: var(--onAccent); background: var(--accent); border-radius: 999px; padding: 1px 8px; }
+/* 体の見直し */
+.rv-now { background: var(--card); border: 1px solid var(--accent); border-radius: 18px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; font-size: 14px; line-height: 1.6; }
+.rv-now p { margin: 0; }
+.rv-step { display: flex; gap: 12px; align-items: flex-start; }
+.rv-no { width: 30px; height: 30px; flex: none; border-radius: 50%; background: var(--accent); color: var(--onAccent); font-weight: 800; display: flex; align-items: center; justify-content: center; margin-top: 2px; }
+.rv-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.rv-body h2 { margin: 0; font-size: 17px; }
+.rv-body > p.sub { margin: 0; font-size: 13px; line-height: 1.6; }
+.rv-phs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.rv-ph { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.rv-ph > span { display: flex; gap: 6px; align-items: baseline; }
+.rv-img { aspect-ratio: 3 / 4; border-radius: 14px; overflow: hidden; background: var(--mute); display: flex; align-items: center; justify-content: center; color: var(--sub); }
+.rv-img img { width: 100%; height: 100%; object-fit: cover; }
+.rv-shot { display: flex; align-items: center; justify-content: center; gap: 4px; height: 40px; border-radius: 12px; background: var(--soft); color: var(--accent); font-size: 14px; font-weight: 700; cursor: pointer; }
+.rv-link { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; font-size: 13px; font-weight: 700; align-self: flex-start; }
+.rv-preview { background: var(--card); border: 2px solid var(--accent); border-radius: 18px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.rv-preview ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 14px; line-height: 1.5; }
+.rv-preview li { display: flex; gap: 6px; align-items: flex-start; }
+.rv-preview li svg { flex: none; margin-top: 3px; color: var(--accent); }
+.rv-points { background: var(--mute); border-radius: 12px; padding: 8px 12px; font-size: 13px; line-height: 1.6; }
+.rv-points p { margin: 0; }
+.rv-badge { font-size: 11px; font-weight: 800; color: var(--onAccent); background: var(--accent); border-radius: 999px; padding: 2px 8px; }
+/* 秒のタイマー */
+.hold-screen { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: calc(var(--st, 16px) + 10px) 24px calc(var(--sb) + 20px); background: linear-gradient(175deg, #FFE1EF 0%, #FFF0F4 45%, #FFF7EC 100%); color: #3A2430; animation: wgIn .3s ease-out both; }
+.hold-screen > * { width: 100%; max-width: 420px; }
+.hold-name { margin: 0; text-align: center; font-size: 18px; font-weight: 800; }
+.hold-ring { position: relative; width: min(72vw, 280px); aspect-ratio: 1; }
+.hold-ring svg { width: 100%; height: 100%; display: block; }
+.hold-screen.hit .hold-ring { animation: stBoing .5s cubic-bezier(.2, 1.6, .4, 1); }
+.hold-goal { margin: 0; text-align: center; font-size: 14px; color: #8A6A78; }
+.hold-goal b { color: #3A2430; font-size: 18px; }
+.hold-line { margin: 0; min-height: 48px; background: #fff; border-radius: 18px; padding: 10px 16px; text-align: center; font-size: 15px; font-weight: 700; line-height: 1.6; box-shadow: 0 6px 18px rgba(226, 69, 125, .16); }
+.hold-line.pop { animation: stPop .35s cubic-bezier(.2, 1.6, .4, 1); }
+.hold-screen .btn { background: #E2457D; color: #fff; }
+.hold-cancel { min-height: 44px; font-size: 14px; font-weight: 700; color: #8A6A78; }

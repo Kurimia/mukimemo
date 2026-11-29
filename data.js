@@ -67,6 +67,7 @@ const EXERCISES = {
   squat: { name: 'スクワット', part: 'legs', kind: 'barbell', start: 65 },
   rdl: { name: 'ルーマニアンデッドリフト', part: 'legs', kind: 'barbell', start: 50 },
   hlr: { name: 'ハンギングレッグレイズ', part: 'abs', kind: 'bodyweight' },
+  plank: { name: 'プランク', part: 'abs', kind: 'bodyweight', unit: 'sec' },
   cable_crunch: { name: 'ケーブルクランチ', part: 'abs', kind: 'machine', start: 25 },
   shoulder_press: { name: 'ショルダープレス', part: 'shoulder', kind: 'dumbbell', start: 16 },
   db_row: { name: 'ワンハンドダンベルロウ', part: 'back', kind: 'dumbbell', start: 20 },

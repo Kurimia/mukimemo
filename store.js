@@ -206,11 +206,12 @@ function targets() {
     : 13.397 * w + 4.799 * st.height - 5.677 * st.age + 88.362;
   const tdee = bmr * st.activity;
   const ph = PHASES.find((x) => x.id === st.phase) || PHASES[0];
-  const kcal = tdee + ph.delta;
+  // 体の見直しで決めた調整（例：−100kcal）。差はおもに炭水化物で調整される
+  const kcal = tdee + ph.delta + (Number(st.kcalAdj) || 0);
   const p = w * ph.pPerKg;
   const f = (kcal * ph.fRatio) / 9;
   const c = (kcal - (p * 4 + f * 9)) / 4;
-  return { kcal: Math.round(kcal), p: Math.round(p), f: Math.round(f), c: Math.round(c), weight: w, bmr: Math.round(bmr), tdee: Math.round(tdee) };
+  return { kcal: Math.round(kcal), p: Math.round(p), f: Math.round(f), c: Math.round(c), weight: w, bmr: Math.round(bmr), tdee: Math.round(tdee), adj: Number(st.kcalAdj) || 0 };
 }
 
 /* ---------- 食事 ---------- */
@@ -284,6 +285,9 @@ function saveMenuOrder(menuId, exIds) {
 /* ---------- メニューの版（作った日ごとに保存。いちばん新しいものが今のメニュー） ---------- */
 const DEFAULT_MENUS = JSON.parse(JSON.stringify(MENUS));
 const cloneMenus = (ms) => ms.map((m) => ({ id: m.id, no: m.no, name: m.name, items: m.items.map((it) => [...it]) }));
+// 秒で数える種目（プランクなど）
+const isSec = (exId) => !!(EXERCISES[exId] && EXERCISES[exId].unit === 'sec');
+const ru = (exId) => (isSec(exId) ? '秒' : '回');
 function menuVersions() {
   if (!S.menuVersions || !S.menuVersions.length) S.menuVersions = [{ id: 'mv0', date: null, memo: '最初のメニュー', menus: cloneMenus(DEFAULT_MENUS) }];
   return S.menuVersions;
@@ -320,6 +324,7 @@ function addCustomEx(e) {
   if (!S.customEx) S.customEx = {};
   const id = 'cx_' + Date.now() + Math.floor(Math.random() * 1000);
   const rec = { name: e.name, part: e.part, kind: e.kind, custom: true };
+  if (e.unit) rec.unit = e.unit;
   if (e.kind !== 'bodyweight') rec.start = Number(e.start) > 0 ? Number(e.start) : (e.kind === 'dumbbell' ? 6 : 20);
   S.customEx[id] = rec;
   EXERCISES[id] = rec;
@@ -329,9 +334,9 @@ const normName = (s) => String(s).replace(/[\s　・()（）]/g, '').toLowerCase
 const findExByName = (name) => Object.keys(EXERCISES).find((id) => normName(EXERCISES[id].name) === normName(name));
 
 function planFor(menu) {
-  return menuItems(menu).map(([exId, sets, repMin, repMax]) => {
+  return menuItems(menu).map(([exId, sets, repMin, repMax, note]) => {
     const st = exState(exId);
-    return { exId, sets, repMin, repMax, weight: st.weight, diff: st.prevWeight != null ? +(st.weight - st.prevWeight).toFixed(2) : 0, confirmed: st.confirmed };
+    return { exId, sets, repMin, repMax, note: note || '', weight: st.weight, diff: st.prevWeight != null ? +(st.weight - st.prevWeight).toFixed(2) : 0, confirmed: st.confirmed };
   });
 }
 function lastWorkout() { return S.workouts.length ? S.workouts[S.workouts.length - 1] : null; }
@@ -360,7 +365,7 @@ function bestOf(ex) {
       const w = setW(ex, s) || 0;
       const sc = e1rm(bodyKg() + w, s.reps);
       const lab = w ? (w < 0 ? `自重−${fmtKg(-w)}kg` : `自重+${fmtKg(w)}kg`) : '自重';
-      if (!best || sc > best.score) best = { score: sc, label: `${lab} ×${s.reps}` };
+      if (!best || sc > best.score) best = { score: sc, label: `${lab} ×${s.reps}${isSec(ex.exId) ? "秒" : ""}` };
     });
     return best;
   }
@@ -412,8 +417,8 @@ function startWorkout() {
     idx: 0,
     restEnd: null,
     exercises: planFor(menu).map((p) => ({
-      exId: p.exId, weight: p.weight, planW: p.weight, repMin: p.repMin, repMax: p.repMax,
-      sets: Array.from({ length: p.sets }, () => ({ w: p.weight, reps: p.repMax || p.repMin || 10, plan: p.repMax || p.repMin || 10, done: false })),
+      exId: p.exId, weight: p.weight, planW: p.weight, repMin: p.repMin, repMax: p.repMax, note: p.note,
+      sets: Array.from({ length: p.sets }, () => { const r = isSec(p.exId) ? p.repMin || p.repMax || 30 : p.repMax || p.repMin || 10; return { w: p.weight, reps: r, plan: r, done: false }; }),
     })),
   };
   // 今日のチャレンジ（1セット目を自己ベスト更新の回数にする）
@@ -423,7 +428,8 @@ function startWorkout() {
   S.active.exercises.forEach((ex) => {
     if (EXERCISES[ex.exId].kind === 'bodyweight') {
       const st = exState(ex.exId);
-      const r = st.lastReps || 8;
+      // 秒の種目は、前回の秒数（なければ目標の下限）から
+      const r = isSec(ex.exId) ? Math.max(ex.repMin || 0, st.lastReps || 0) || ex.repMin || 30 : st.lastReps || 8;
       ex.sets.forEach((s) => { s.reps = r; s.plan = r; });
     }
     if (ch && ex.exId === ch.exId) { const s0 = ex.sets[0]; s0.w = ch.w; s0.reps = ch.reps; s0.chal = ch.reps; }
