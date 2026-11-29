@@ -704,3 +704,9 @@ details.othersets[open] summary::after { content: '▴'; }
 .hold-line.pop { animation: stPop .35s cubic-bezier(.2, 1.6, .4, 1); }
 .hold-screen .btn { background: #E2457D; color: #fff; }
 .hold-cancel { min-height: 44px; font-size: 14px; font-weight: 700; color: #8A6A78; }
+.rv-same { display: flex; flex-direction: column; gap: 8px; }
+.rv-today { background: linear-gradient(120deg, #FFE1EF, #FFF4E8); border-radius: 18px; padding: 14px 16px 6px; display: flex; flex-direction: column; gap: 4px; color: #3A2430; }
+.rv-today b { font-size: 17px; }
+.rv-today p { margin: 0; font-size: 13px; line-height: 1.6; }
+.rv-today .rv-today-k { font-size: 11px; font-weight: 800; letter-spacing: .2em; color: #E2457D; }
+.rv-today .rv-link { color: #8A6A78; }

@@ -159,13 +159,31 @@ function syncChrome() {
   document.documentElement.style.backgroundColor = U.title ? TITLE_TOP : (U.weigh || U.st) ? WEIGH_TOP : '';
 }
 
-// 体重のお祝いが終わったら、朝ストレッチへ
+// 体重のお祝いが終わったら、朝ストレッチ → 体の見直しの日なら見直しへ
 function afterFx() {
   if (!U.stPending) return false;
   U.stPending = false;
-  if (!stretchDue()) return false;
-  openStretch();
-  return true;
+  if (stretchDue()) { openStretch(); return true; }
+  if (reviewMorningDue()) { openReviewMorning(); return true; }
+  return false;
+}
+// 朝の流れの最後：見直しの日（前回の見直し、なければ最後の体型写真から2週間）なら、1日1回だけ見直しの画面を出す
+function reviewMorningDue() {
+  if (!U.morningFlow || S.active || S.lastReviewPrompt === today()) return false;
+  const r = lastReview();
+  const lastPhoto = PHOTOS.length ? PHOTOS[PHOTOS.length - 1].date : null;
+  const base = r ? r.date : lastPhoto;
+  return !!base && daysBetween(base, today()) >= REVIEW_EVERY;
+}
+function openReviewMorning() {
+  S.lastReviewPrompt = today(); save();
+  U.page = 'review'; U.review = null; U.reviewMorning = true;
+  render(); window.scrollTo(0, 0);
+}
+// ストレッチなどを閉じたあと、朝の流れの続きがあれば進む
+function morningNext() {
+  if (reviewMorningDue()) { openReviewMorning(); return true; }
+  return false;
 }
 /* ---------- 記録したときの演出（連続日数ボーナス：1週間で7段階） ---------- */
 let _fxTimer = null;
@@ -1929,6 +1947,12 @@ function reviewView() {
     </section>` : '';
   return `<div class="page" data-p="review"><div class="inner">
     <div class="head" style="justify-content:flex-start"><button class="iconbtn" data-act="closePage" aria-label="戻る" style="margin-left:-10px">${IC.chevL(24)}</button><h1>体の見直し</h1></div>
+    ${U.reviewMorning ? `<section class="rv-today">
+      <p class="rv-today-k">BODY CHECK DAY</p>
+      <b>今日は体の見直しの日です！</b>
+      <p>${esc(R(`先輩、${r ? '前回の見直し' : '前の写真'}から2週間たちましたよ！ 写真を撮って、どれだけ変わったか一緒に見ましょ！`, '前回から2週間がたちました。写真を撮って見直しましょう。'))}</p>
+      <button class="rv-link" data-act="reviewLater" style="align-self:flex-end">今日はあとで</button>
+    </section>` : ''}
     ${r ? `<section class="rv-now">
       <div style="display:flex;justify-content:space-between;align-items:baseline"><b>今の方針</b><span class="sub" style="font-size:12px">${mdLabel(r.date).md}に決定・次は${mdLabel(addDays(r.date, REVIEW_EVERY)).md}ごろ</span></div>
       ${(r.points || []).length ? r.points.map((p) => `<p>・${esc(p)}</p>`).join('') : '<p class="sub">メモはありません</p>'}
@@ -1946,9 +1970,10 @@ function reviewView() {
       <p class="sub">週平均体重・日ごとの食事（記録漏れの日はそう伝えます）・今のメニュー・前回決めたことを、相談文に自動で入れます</p>
       <button class="btn" data-act="reviewShare" ${has ? '' : 'disabled'}>${IC.chat(20)}写真と相談文を送る</button>
       <p class="sub" style="font-size:12px;margin:-2px 0 0">共有の一覧からClaudeを選んでください。相談文はコピーしてあるので、文章が入っていなければ貼り付けて送ってください。</p>
-      ${chatUrl('trainer') ? `<button class="btn softbtn sm" data-act="reviewSame">いつものチャットで相談</button>
-      <p class="sub" style="font-size:12px;margin:-2px 0 0">写真は先に「写真を保存」でカメラロールに入れておくと、チャットで添付できます。</p>
-      <button class="sub rv-link" data-act="reviewSavePhotos" ${has ? '' : 'disabled'}>${IC.download ? IC.download(16) : ''}写真を保存</button>` : ''}
+      ${['trainer', 'meal'].some((w) => chatUrl(w)) ? `<div class="rv-same">${['trainer', 'meal'].filter((w) => chatUrl(w)).map((w) => `<button class="btn softbtn sm" data-act="reviewSame" data-who="${w}">${esc(charName(w))}のいつものチャットで相談</button>`).join('')}</div>
+      <p class="sub" style="font-size:12px;margin:-2px 0 0">相談文をコピーしてチャットを開きます。写真は先に「写真を保存」でカメラロールに入れておくと、チャットで添付できます。</p>
+      <button class="sub rv-link" data-act="reviewSavePhotos" ${has ? '' : 'disabled'}>${IC.download(16)}写真を保存</button>`
+      : `<button class="sub rv-link" data-act="openPage" data-page="settings">${IC.chat(16)}いつものチャットで相談するには（設定でチャットのURLを登録）</button>`}
       <button class="sub rv-link" data-act="reviewCopy">${IC.paste(16)}相談文だけコピー</button>
     </div></section>
 
@@ -2455,8 +2480,8 @@ function askView() {
     <p class="sub" style="font-size:12px;line-height:1.6">${esc(a.desc)}</p>
     <div class="pre">${esc(askText(a))}</div>
     ${askNote(a) ? `<p class="ask-note">📷 ${esc(askNote(a))}</p>` : ''}
-    ${chatUrl(a.who)
-      ? `<button class="btn" data-act="goClaude" data-same="1">いつものチャットで聞く</button>
+    ${(() => { const ws = [a.who, a.who === 'meal' ? 'trainer' : 'meal'].filter((w) => chatUrl(w)); return ws.length; })()
+      ? `${[a.who, a.who === 'meal' ? 'trainer' : 'meal'].filter((w) => chatUrl(w)).map((w, i) => `<button class="btn${i ? ' softbtn' : ''}" data-act="goClaude" data-same="1" data-who="${w}">${w === a.who ? 'いつものチャットで聞く' : `${esc(charName(w))}のいつものチャットで聞く`}</button>`).join('')}
          <p class="sub" style="font-size:12px;text-align:center;margin-top:-6px">相談文をコピーしてチャットを開きます。入力欄に貼り付けて送ってね</p>
          <div class="g2"><button class="btn ghost" data-act="closeAsk">やめる</button><button class="btn ghost" data-act="goClaude">新しいチャットで</button></div>`
       : '<div class="g2"><button class="btn ghost" data-act="closeAsk">やめる</button><button class="btn" data-act="goClaude">聞く</button></div>'}
@@ -2682,6 +2707,7 @@ const A = {
     const el = document.querySelector('.title-screen');
     const daily = U.title && U.title.daily;
     U.title = null;
+    if (daily) U.morningFlow = true;
     // その日はじめてのときで、まだ体重を記録していなければ、体重の画面を出す（トップ画面の下に先に置いておく）
     if (daily && S.weights[today()] == null && !S.active) {
       U.weigh = {}; U.weightDraft = null;
@@ -2692,6 +2718,8 @@ const A = {
       U.st = { phase: 'intro', line: pick(SL().intro) };
       if (el) el.insertAdjacentHTML('beforebegin', stretchView());
       else { render(); return; }
+    } else if (daily && reviewMorningDue()) {
+      openReviewMorning(); return;
     }
     syncChrome();
     if (el) { el.classList.add('out'); setTimeout(() => { el.remove(); }, 380); } else render();
@@ -2740,10 +2768,10 @@ const A = {
     if (!(v >= 20 && v <= 300)) { toast(R('体重の数字を確かめてね', '体重の数値を確認してください')); return; }
     U.weightDraft = +v.toFixed(1);
     U.weigh = null;
-    U.stPending = stretchDue();
+    U.stPending = stretchDue() || reviewMorningDue();
     A.saveWeight();
   },
-  wgLater() { U.weigh = null; U.weightDraft = null; if (stretchDue()) openStretch(); else render(); },
+  wgLater() { U.weigh = null; U.weightDraft = null; if (stretchDue()) openStretch(); else if (!morningNext()) render(); },
   openStretch() { audioUnlock(); openStretch(); },
   stStart() {
     audioUnlock();
@@ -2779,8 +2807,8 @@ const A = {
     if (seg.work && seg.type === 'reps') st.secs += Math.min(seg.dur, (Date.now() - st.t0) / 1000);
     stFinish(false);
   },
-  stSkip() { U.st = null; render(); },
-  stClose() { U.st = null; render(); },
+  stSkip() { U.st = null; if (!morningNext()) render(); },
+  stClose() { U.st = null; if (!morningNext()) render(); },
   wAdj(d) {
     const base = U.weightDraft ?? S.weights[today()] ?? (latestWeight() ? latestWeight().kg : S.settings.baseWeight);
     U.weightDraft = +(base + Number(d.d)).toFixed(1);
@@ -2984,7 +3012,8 @@ const A = {
     A.doneSet();
   },
   holdCancel() { clearInterval(_holdTimer); _holdTimer = null; U.hold = null; render(); },
-  openReview() { U.page = 'review'; U.review = null; render(); window.scrollTo(0, 0); },
+  openReview() { U.page = 'review'; U.review = null; U.reviewMorning = false; render(); window.scrollTo(0, 0); },
+  reviewLater() { U.reviewMorning = false; U.page = null; render(); window.scrollTo(0, 0); },
   async reviewShare() {
     const text = reviewText();
     await copyText(text);
@@ -3004,8 +3033,9 @@ const A = {
       try { await navigator.share({ files }); } catch (e) { /* キャンセル */ }
     } else toast('この端末では保存できませんでした');
   },
-  reviewSame() {
-    const url = chatUrl('trainer');
+  reviewSame(d) {
+    const url = chatUrl(d.who || 'trainer');
+    if (!url) return;
     copyText(`${profileLine()}\n\n${reviewBody()}`);
     toast(R('相談文をコピーしました。チャットに貼り付けて、写真を添付して送ってくださいね', '相談文をコピーしました。貼り付けて写真を添付してください'));
     const w = window.open(url, '_blank');
@@ -3129,15 +3159,16 @@ const A = {
   goClaude(d) {
     const a = U.ask;
     U.ask = null;
-    if (d.same && chatUrl(a.who)) {
+    const sameUrl = d.same && chatUrl(d.who || a.who);
+    if (sameUrl) {
       // いつものチャット：キャラ設定はもう伝わっているので、記録と質問だけを送る
       const t = askText(a).replace(persona(a.who) + '\n\n', '');
       copyText(t);
       render();
       const photo = askNote(a);
       toast(isRobot() ? `相談文をコピーしました。チャットに貼り付け${photo ? '、写真を添付して' : 'て'}送ってください` : `相談文をコピーしたよ。チャットに貼り付け${photo ? '、写真を添付して' : 'て'}送ってね`);
-      const w = window.open(chatUrl(a.who), '_blank');
-      if (!w) location.href = chatUrl(a.who);
+      const w = window.open(sameUrl, '_blank');
+      if (!w) location.href = sameUrl;
       return;
     }
     render(); openClaude(askText(a));
