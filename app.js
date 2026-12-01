@@ -972,8 +972,10 @@ function exWeightHtml(exId, weight, repMin, repMax, bigSize = 'big') {
   const kind = EXERCISES[exId].kind;
   const reps = (repMax ? (repMin === repMax ? `×${repMax}` : `×${repMin}–${repMax}`) : '×限界') + (isSec(exId) && repMax ? '秒' : '');
   if (kind === 'bodyweight') return `<span style="font-size:15px;font-weight:700">${bwLabel(weight)}</span><span class="num mid" style="margin-left:4px">${reps}</span>`;
-  return `<span class="num ${bigSize}">${fmtKg(weight)}</span><span class="num sub" style="font-size:13px">kg</span><span class="num mid" style="margin-left:6px">${reps}</span>`;
+  return `<span class="num ${bigSize}">${fmtKg(weight)}</span><span class="num sub" style="font-size:13px">kg</span>${gripTag(exId)}<span class="num mid" style="margin-left:6px">${reps}</span>`;
 }
+// 「片手」「両手合計」の小さな印
+const gripTag = (exId) => (gripLabel(exId) ? `<span class="grip-tag">${gripLabel(exId)}</span>` : '');
 
 const chalText = (exId, w, reps) => EXERCISES[exId].kind === 'bodyweight' ? `${bwLabel(w)} ×${reps}${ru(exId)}` : `${fmtKg(w)}kg ×${reps}${ru(exId)}`;
 const gripBtn = (name) => `<span class="grip" role="button" aria-label="${esc(name)}をドラッグして並べ替え"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.7"/><circle cx="15" cy="6" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18" r="1.7"/><circle cx="15" cy="18" r="1.7"/></svg></span>`;
@@ -1498,7 +1500,7 @@ function sheetView() {
         <button class="round" style="width:44px;height:44px;background:var(--mute)" data-act="sheetW" data-d="-1" aria-label="重量を下げる">${IC.minus(20)}</button>
         <span style="min-width:72px;text-align:center">${e.kind === 'bodyweight'
           ? (sh.weight ? `<b class="num" style="font-size:22px">${sh.weight < 0 ? '−' : '+'}${fmtKg(Math.abs(sh.weight))}</b><span class="sub" style="font-size:13px">kg</span><span class="sub" style="display:block;font-size:11px">${sh.weight < 0 ? '補助' : '加重'}</span>` : '<b style="font-size:18px">自重</b>')
-          : `<b class="num" style="font-size:22px">${fmtKg(sh.weight)}</b><span class="sub" style="font-size:13px">kg</span>`}</span>
+          : `<b class="num" style="font-size:22px">${fmtKg(sh.weight)}</b><span class="sub" style="font-size:13px">kg</span><span class="sub" style="display:block;font-size:11px">${gripLabel(ex.exId) || ''}</span>`}</span>
         <button class="round" style="width:44px;height:44px;background:var(--mute)" data-act="sheetW" data-d="1" aria-label="重量を上げる">${IC.plus(20)}</button>
       </div></div>`}
     <button class="btn" data-act="sheetSave">保存</button>
@@ -1822,7 +1824,7 @@ function reviewPhotos() {
 const REVIEW_FORMAT = () => `最後に、アプリにそのまま反映できるように、下の形で【アプリ反映用】を書いて。変えないところは書かなくてOK。
 【アプリ反映用】
 ■変更（小さな変更。1行に1つ）
-追加：メニュー名 / 種目名 / セット数 / 回数（6-8、秒なら30-45秒、限界）/ 部位（胸・肩・背中・腕・脚・腹筋）/ 種類（バーベル・ダンベル・マシン・自重）/ 最初の重さkg（自重は0）/ ポイント
+追加：メニュー名 / 種目名 / セット数 / 回数（6-8、秒なら30-45秒、限界）/ 部位（胸・肩・背中・腕・脚・腹筋）/ 種類（バーベル・スミス・ダンベル・マシン・自重）/ 最初の重さkg（ダンベルは片手の重さ、自重は0）/ ポイント
 削除：メニュー名 / 種目名
 変更：メニュー名 / 種目名 / セット数 / 回数
 ポイント：種目名 / フォームなどのひとこと
@@ -2230,7 +2232,7 @@ function parseExRow(cells) {
     const part = /胸/.test(pt) ? 'chest' : /肩/.test(pt) ? 'shoulder' : /背/.test(pt) ? 'back' : /腕|二頭|三頭/.test(pt) ? 'arm' : /腹|体幹/.test(pt) ? 'abs' : /脚|足|尻|もも|ふくらはぎ/.test(pt) ? 'legs' : 'chest';
     const kd = cells[4] || '';
     const kind = /バーベル/.test(kd) ? 'barbell' : /ダンベル/.test(kd) ? 'dumbbell' : /自重/.test(kd) ? 'bodyweight' : 'machine';
-    id = addCustomEx({ name, part, kind: secs ? 'bodyweight' : kind, start: parseFloat(cells[5]), unit: secs ? 'sec' : undefined });
+    id = addCustomEx({ name, part, kind: secs ? 'bodyweight' : kind, start: parseFloat(cells[5]), unit: secs ? 'sec' : undefined, load: /スミス/.test(kd) ? 'plate' : undefined });
   }
   if (EXERCISES[id].kind !== 'bodyweight' && !repMax) { repMin = repMin || 8; repMax = repMax || repMin; }
   return note ? [id, sets, repMin, repMax, note] : [id, sets, repMin, repMax];
@@ -2395,12 +2397,14 @@ function totalsText(key) {
   const x = dayTotals(key);
   return `${fmtNum(x.kcal)}kcal・P${Math.round(x.p)}g・F${Math.round(x.f)}g・C${Math.round(x.c)}g`;
 }
+// ジムの器具の都合。重さはこの刻みで提案してもらう
+const WEIGHT_RULE = '※重さの刻み（ジムの器具の都合）：ダンベルは片手の重さで、1〜10kgは1kg刻み、10kgより上は2kg刻み（12・14・16…）。バーベル・スミスなど両手で扱う種目は両手合計の重さで5kg刻み。マシンは2.5kg刻み。重さを提案するときはこの刻みで、ダンベルは片手の重さで書いて';
 // 今のメニュー（4つとも）
 function menusText() {
-  return MENUS.map((m) => `【${m.name}】\n` + planFor(m).map((p) => `${EXERCISES[p.exId].name} ${EXERCISES[p.exId].kind === 'bodyweight' ? bwLabel(p.weight) : fmtKg(p.weight) + 'kg'} ${p.sets}×${p.repMax ? `${p.repMin}-${p.repMax}${isSec(p.exId) ? '秒' : ''}` : '限界'}${p.note ? `（ポイント：${p.note}）` : ''}`).join('\n')).join('\n');
+  return WEIGHT_RULE + '\n' + MENUS.map((m) => `【${m.name}】\n` + planFor(m).map((p) => `${EXERCISES[p.exId].name} ${EXERCISES[p.exId].kind === 'bodyweight' ? bwLabel(p.weight) : fmtKg(p.weight) + 'kg' + (gripLabel(p.exId) ? `（${gripLabel(p.exId)}）` : '')} ${p.sets}×${p.repMax ? `${p.repMin}-${p.repMax}${isSec(p.exId) ? '秒' : ''}` : '限界'}${p.note ? `（ポイント：${p.note}）` : ''}`).join('\n')).join('\n');
 }
 // アプリの「メニューの編集」に貼り付けられる形で書いてもらう
-const MENU_FORMAT = () => `メニューを変えたほうがよければ、最後に、アプリに貼り付けられるように次の形で新しいメニューを書いて（1行に1種目。変えないメニューは書かなくてOK）。\n【${MENUS.map((m) => m.name).join('】【')}】のどれかの見出しのあとに、\n種目名 / セット数 / 回数（例 6-8。秒なら 30-45秒。自重で限界までなら「限界」）/ 部位（胸・肩・背中・腕・脚・腹筋）/ 種類（バーベル・ダンベル・マシン・自重）/ 最初の重さkg（自重は0）/ ポイント（なければ空でOK）\n例：ベンチプレス / 3 / 6-8 / 胸 / バーベル / 57.5 / 肩甲骨を寄せたまま`;
+const MENU_FORMAT = () => `メニューを変えたほうがよければ、最後に、アプリに貼り付けられるように次の形で新しいメニューを書いて（1行に1種目。変えないメニューは書かなくてOK）。\n【${MENUS.map((m) => m.name).join('】【')}】のどれかの見出しのあとに、\n種目名 / セット数 / 回数（例 6-8。秒なら 30-45秒。自重で限界までなら「限界」）/ 部位（胸・肩・背中・腕・脚・腹筋）/ 種類（バーベル・スミス・ダンベル・マシン・自重）/ 最初の重さkg（ダンベルは片手の重さ、自重は0）/ ポイント（なければ空でOK）\n例：ベンチプレス / 3 / 6-8 / 胸 / バーベル / 55 / 肩甲骨を寄せたまま`;
 
 // 相談の内容：記録（共通の前置き）＋ 選んだ相談テーマの質問
 function buildAsk(who) {
@@ -2674,7 +2678,9 @@ const A = {
   sheetW(d) {
     const ex = S.active.exercises[S.active.idx];
     const bw = EXERCISES[ex.exId].kind === 'bodyweight';
-    U.sheet.weight = Math.max(bw ? -80 : 0, +((U.sheet.weight || 0) + Number(d.d) * incFor(EXERCISES[ex.exId].kind)).toFixed(2));
+    // 自重は2.5kg刻み。ほかはジムにある重さの刻み（ダンベル1kg→10kgから2kg、バーベル・スミス5kg）
+    if (bw) U.sheet.weight = Math.max(-80, +((U.sheet.weight || 0) + Number(d.d) * incFor('bodyweight')).toFixed(2));
+    else { const w = snapW(ex.exId, U.sheet.weight || 0); U.sheet.weight = Number(d.d) > 0 ? upW(ex.exId, w) : downW(ex.exId, w); }
     render();
   },
   closeSheet() { U.sheet = null; render(); },

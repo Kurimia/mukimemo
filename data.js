@@ -59,7 +59,7 @@ const DEFAULT_SETS = [
 // kind: barbell / machine は2.5kg、dumbbell は1kg刻み。bodyweight は回数で伸ばす
 // start は初回の目安。1回やると自動で「確定」に変わる
 const EXERCISES = {
-  bench: { name: 'ベンチプレス', part: 'chest', kind: 'barbell', start: 57.5 },
+  bench: { name: 'ベンチプレス', part: 'chest', kind: 'barbell', start: 55 },
   incline_db: { name: 'インクラインダンベルプレス', part: 'chest', kind: 'dumbbell', start: 18 },
   pullup: { name: '懸垂', part: 'back', kind: 'bodyweight' },
   side_raise: { name: 'サイドレイズ', part: 'shoulder', kind: 'dumbbell', start: 6 },

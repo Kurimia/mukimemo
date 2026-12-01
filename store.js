@@ -240,6 +240,34 @@ function prevSameSlot(key, slot) {
 
 /* ---------- トレーニング ---------- */
 function incFor(kind) { return kind === 'dumbbell' ? 1 : 2.5; }
+/* ---------- ジムの重りの刻み ----------
+   db：ダンベル（片手の重さ）1〜10kgは1kg刻み、10kgより上は2kg刻み
+   plate：バーベル・スミス（両手合計）プレート2.5kgを左右につけるので5kg刻み
+   stack：マシン・ケーブル 2.5kg刻み */
+function loadType(exId) {
+  const e = EXERCISES[exId];
+  if (!e) return 'stack';
+  if (e.load) return e.load;
+  if (e.kind === 'dumbbell') return 'db';
+  if (e.kind === 'barbell' || /スミス/.test(e.name)) return 'plate';
+  return e.kind === 'bodyweight' ? 'bw' : 'stack';
+}
+const GRIP_LABEL = { db: '片手', plate: '両手合計' };
+const gripLabel = (exId) => GRIP_LABEL[loadType(exId)] || '';
+function weightLadder(exId) {
+  const t = loadType(exId);
+  if (t === 'db') return [...Array.from({ length: 10 }, (_, i) => i + 1), ...Array.from({ length: 25 }, (_, i) => 12 + i * 2)];
+  if (t === 'plate') return Array.from({ length: 60 }, (_, i) => 5 + i * 5);
+  return Array.from({ length: 120 }, (_, i) => 2.5 + i * 2.5);
+}
+// いちばん近い、ジムにある重さ（ちょうど真ん中なら軽いほう）
+function snapW(exId, w) {
+  if (loadType(exId) === 'bw' || w == null) return w;
+  const L = weightLadder(exId);
+  return L.reduce((a, b) => (Math.abs(b - w) < Math.abs(a - w) - 1e-9 ? b : a), L[0]);
+}
+function upW(exId, w) { const L = weightLadder(exId); return L.find((x) => x > w + 1e-9) ?? L[L.length - 1]; }
+function downW(exId, w) { const L = weightLadder(exId); return [...L].reverse().find((x) => x < w - 1e-9) ?? L[0]; }
 function exInfo(exId) { return EXERCISES[exId]; }
 function exState(exId) {
   if (!S.exState[exId]) {
@@ -296,6 +324,12 @@ const currentVersion = () => menuVersions()[menuVersions().length - 1];
 // 自分で追加した種目と、今の版のメニューをアプリ全体に反映する
 function applyMenus() {
   Object.assign(EXERCISES, S.customEx || {});
+  // 今の重さを、ジムにある重さにそろえる（例：バーベル57.5kg → 55kg）
+  Object.entries(S.exState || {}).forEach(([id, st]) => {
+    if (!EXERCISES[id] || EXERCISES[id].kind === 'bodyweight') return;
+    if (st.weight != null) st.weight = snapW(id, st.weight);
+    if (st.prevWeight != null) st.prevWeight = snapW(id, st.prevWeight);
+  });
   MENUS.splice(0, MENUS.length, ...cloneMenus(currentVersion().menus));
 }
 // 新しい版として保存。同じ日に何度か直したときは、その日の版を上書きする
@@ -325,9 +359,11 @@ function addCustomEx(e) {
   const id = 'cx_' + Date.now() + Math.floor(Math.random() * 1000);
   const rec = { name: e.name, part: e.part, kind: e.kind, custom: true };
   if (e.unit) rec.unit = e.unit;
+  if (e.load) rec.load = e.load;
   if (e.kind !== 'bodyweight') rec.start = Number(e.start) > 0 ? Number(e.start) : (e.kind === 'dumbbell' ? 6 : 20);
   S.customEx[id] = rec;
   EXERCISES[id] = rec;
+  if (rec.start) rec.start = snapW(id, rec.start);
   return id;
 }
 const normName = (s) => String(s).replace(/[\s　・()（）]/g, '').toLowerCase();
@@ -396,7 +432,7 @@ function challengeFor(plan) {
     const base = p.repMax || exState(p.exId).lastReps || 8;
     const need = (w) => Math.max(1, Math.floor(30 * (best / load(w) - 1) + 1e-9) + 1);
     const tries = [p.weight];
-    if (!bw) tries.push(+(p.weight + incFor(kind)).toFixed(2));
+    if (!bw) tries.push(upW(p.exId, p.weight));
     tries.forEach((w, k) => {
       if (!(load(w) > 0)) return;
       const reps = Math.max(need(w), k === 0 ? base : 1);
@@ -460,7 +496,7 @@ function finishWorkout() {
     // 例：57.5kg・57.5kg・50kg → 平均55kg。最後だけ軽くしても大きく下がらない
     const step = incFor(info.kind);
     const avg = done.reduce((a, s) => a + (setW(ex, s) || 0), 0) / done.length;
-    ex.weight = +(Math.round(avg / step) * step).toFixed(2);
+    ex.weight = info.kind === 'bodyweight' ? +(Math.round(avg / step) * step).toFixed(2) : snapW(ex.exId, avg);
     st.lastReps = Math.max(...done.map((s) => s.reps));
     st.prevWeight = ex.weight;
     st.confirmed = true;
@@ -468,10 +504,10 @@ function finishWorkout() {
     const allTop = ex.sets.every((s) => s.done && s.reps >= ex.repMax && setW(ex, s) >= ex.weight - 1e-6);
     const anyLow = done.some((s) => s.reps < ex.repMin && setW(ex, s) >= ex.weight - 1e-6);
     let next = ex.weight;
-    if (allTop) { next = ex.weight + incFor(info.kind); st.low = 0; }
+    if (allTop) { next = upW(ex.exId, ex.weight); st.low = 0; }
     else if (anyLow) {
       st.low = (st.low || 0) + 1;
-      if (st.low >= 2) { next = Math.max(ex.weight - incFor(info.kind), incFor(info.kind)); st.low = 0; }
+      if (st.low >= 2) { next = downW(ex.exId, ex.weight); st.low = 0; }
     } else { st.low = 0; }
     st.weight = +next.toFixed(2);
   });
