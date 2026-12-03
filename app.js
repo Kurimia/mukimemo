@@ -185,6 +185,15 @@ function morningNext() {
   if (reviewMorningDue()) { openReviewMorning(); return true; }
   return false;
 }
+/* ---------- キャラの顔を丸く切り抜く ----------
+   ポーズごとに顔の位置と大きさがちがうので、元の画像（幅440px）での顔の中心 x・y と、円に入れる範囲の直径を決めておく */
+const FACE = { meal1: [225, 195, 260], meal2: [238, 190, 260], trainer1: [236, 240, 220], trainer2: [224, 158, 200] };
+function faceStyle(src, d) {
+  const m = /(meal|trainer)(\d+)-/.exec(src || '');
+  const f = FACE[m ? m[1] + m[2] : ''] || (m && m[1] === 'trainer' ? FACE.trainer1 : FACE.meal1);
+  const k = d / f[2];
+  return `background-image:url(${src});background-repeat:no-repeat;background-size:${(440 * k).toFixed(1)}px auto;background-position:${(d / 2 - f[0] * k).toFixed(1)}px ${(d / 2 - f[1] * k).toFixed(1)}px`;
+}
 /* ---------- 記録したときの演出（連続日数ボーナス：1週間で7段階） ---------- */
 let _fxTimer = null;
 // 最近使ったセリフはなるべく避ける
@@ -242,8 +251,7 @@ function fxPopView() {
   const dots = Array.from({ length: 7 }, (_, i) => `<span class="${i < L ? 'on' : ''}${i === L - 1 ? ' now' : ''}">${i === 6 ? IC.trophy(12) : ''}</span>`).join('');
   // 顔まわりを丸く切り抜いて表示（全身だと小さく見えるため）。ポーズごとに顔の位置が違う
   const src = isRobot() ? '' : charSrc('meal', f.line);
-  const facePos = /meal2-/.test(src) ? '60% 5.6%' : '50% 0.7%';
-  const fig = isRobot() ? `<span class="sp-fig bot">${robotSVG('meal')}</span>` : `<span class="sp-face" style="background-image:url(${src});background-position:${facePos}" aria-hidden="true"></span>`;
+  const fig = isRobot() ? `<span class="sp-fig bot">${robotSVG('meal')}</span>` : `<span class="sp-face" style="${faceStyle(src, 70)}" aria-hidden="true"></span>`;
   return `<div class="fxpop lv${L}" data-act="closeFx" role="status" aria-label="${sub} ${title}">
     ${fx}
     <div class="sp-card${shake}">
@@ -454,7 +462,7 @@ function stretchDoneView() {
   if (st.streakLine == null) st.streakLine = n <= 1 ? '' : n <= 7 ? SL().streak[n - 1] : streakSay({ streakMilestone: SL().streakMilestone, streakWeek: SL().streakWeek, streakWeeks: SL().streakWeeks }, n);
   const streakLine = st.streakLine;
   const week = Array.from({ length: 7 }, (_, i) => addDays(today(), i - 6)).map((k) => `<span class="st-day${S.stretchLog && S.stretchLog[k] ? ' on' : ''}${k === today() ? ' now' : ''}"><i>${S.stretchLog && S.stretchLog[k] ? IC.check(14) : ''}</i><small>${'日月火水木金土'[new Date(k + 'T00:00').getDay()]}</small></span>`).join('');
-  const face = (who, line, expr) => (isRobot() ? `<span class="st-face bot">${robotSVG(who)}</span>` : `<span class="st-face"><img src="${charSrc(who, line, expr)}" alt=""></span>`);
+  const face = (who, line, expr) => (isRobot() ? `<span class="st-face bot">${robotSVG(who)}</span>` : `<span class="st-face" style="${faceStyle(charSrc(who, line, expr), 58)}" aria-hidden="true"></span>`);
   return `<div class="stretch-screen done${shake}" role="dialog" aria-label="朝ストレッチ おわり">
     <div class="st-fxall">${fx}</div>
     <div class="st-top"><p class="st-kicker">MORNING STRETCH</p>
