@@ -2087,7 +2087,7 @@ function settingsView() {
     <div class="card" style="border-radius:16px;padding:14px 16px;display:flex;flex-direction:column;gap:10px">
       <div style="display:flex;align-items:baseline;gap:4px"><b class="num" style="font-size:30px;line-height:1">${fmtNum(t.kcal)}</b><span class="num sub" style="font-size:13px">kcal</span><span class="sub" style="font-size:12px;margin-left:auto">基礎代謝 ${fmtNum(t.bmr)}・消費 ${fmtNum(t.tdee)}</span></div>
       <div class="pfc3">${[['P', t.p], ['F', t.f], ['C', t.c]].map(([k, v]) => `<span style="padding:6px 10px;border-radius:10px;background:var(--mute)"><b class="num acc" style="font-size:13px">${k} </b><b class="num" style="font-size:18px">${v}</b><span class="num sub" style="font-size:11px">g</span></span>`).join('')}</div>
-      <p class="sub" style="font-size:12px">体重は${wa != null ? `週平均の <b class="num">${fmt1(wa)}</b>kg` : `下の基準体重 <b class="num">${fmt1(st.baseWeight)}</b>kg`}で計算</p>
+      ${(() => { const ci = calcWeightInfo(); return `<p class="sub" style="font-size:12px;line-height:1.6">計算に使う体重：<b class="num" style="color:var(--text)">${fmt1(ci.kg)}</b>kg${ci.base ? '（記録がないので下の基準体重）' : `（${mdLabel(ci.from).md}〜${mdLabel(ci.to).md}の平均${ci.thisWeek ? '・今週の分' : ''}）`}<br>毎週月曜に、先週の平均体重で計算しなおします。次は${mdLabel(ci.next).md}（月）</p>`; })()}
     </div>
     <h2 class="sectitle">体の情報</h2>
     <div class="list">
@@ -2385,7 +2385,7 @@ function profileLine() {
   const st = S.settings;
   const t = targets();
   const ph = PHASES.find((x) => x.id === st.phase).label;
-  return `【私】${st.age}歳・男性・身長${st.height}cm・体重${fmt1(t.weight)}kg（週平均）・${ph}。目標は細身のまま胸・肩・腕に筋肉をつけ、腹筋が見える体。\n【1日の目標】${t.kcal}kcal・P${t.p}g・F${t.f}g・C${t.c}g`;
+  return `【私】${st.age}歳・男性・身長${st.height}cm・体重${fmt1(t.weight)}kg（先週の平均）・${ph}。目標は細身のまま胸・肩・腕に筋肉をつけ、腹筋が見える体。\n【1日の目標】${t.kcal}kcal・P${t.p}g・F${t.f}g・C${t.c}g`;
 }
 function mealsText(key) {
   return SLOTS.map((s) => {

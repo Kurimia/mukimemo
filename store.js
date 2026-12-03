@@ -193,9 +193,21 @@ function goal() {
   return { start, end, base, target, auto, custom: st.goalWeight != null, lo, hi, months, expect, left: daysBetween(today(), end) };
 }
 
-function calcWeight() {
-  return weekAvgNow() || S.settings.baseWeight;
+// カロリー計算に使う体重：先週（月〜日）の平均。週が変わる月曜に計算しなおす
+// 先週の記録がなければ、それより前でいちばん新しい週の平均 → それもなければ設定の基準体重
+function calcWeightInfo() {
+  const thisMon = weekStart(today());
+  for (let i = 1; i <= 12; i++) {
+    const from = addDays(thisMon, -7 * i), to = addDays(from, 6);
+    const avg = avgWeight(to, 7);
+    if (avg != null) return { kg: +avg.toFixed(1), from, to, next: addDays(thisMon, 7), base: false };
+  }
+  // まだ先週分がない（使いはじめの週）は、今週の記録の平均
+  const cur = avgWeight(today(), (new Date(today() + 'T00:00').getDay() + 6) % 7 + 1);
+  if (cur != null) return { kg: +cur.toFixed(1), from: thisMon, to: today(), next: addDays(thisMon, 7), base: false, thisWeek: true };
+  return { kg: S.settings.baseWeight, base: true, next: addDays(thisMon, 7) };
 }
+function calcWeight() { return calcWeightInfo().kg; }
 
 /* ---------- 目標カロリー（ユーザーのカロリー計算シートと同じ式） ---------- */
 function targets() {
