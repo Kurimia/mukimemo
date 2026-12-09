@@ -1777,7 +1777,25 @@ function weekAvgs(n = 4) {
   return Array.from({ length: n }, (_, i) => { const e = addDays(end, -7 * i); return { from: addDays(e, -6), to: e, avg: avgWeight(e) }; }).reverse();
 }
 function weekAvgsText() {
-  return weekAvgs(4).map((w) => `${mdLabel(w.from).md}〜${mdLabel(w.to).md}：${w.avg != null ? fmt1(w.avg) + 'kg' : '記録なし'}`).join('\n');
+  const ws = weekAvgs(4);
+  return ws.map((w, i) => {
+    const prev = i > 0 ? ws[i - 1].avg : null;
+    const d = w.avg != null && prev != null ? +(+fmt1(w.avg) - +fmt1(prev)).toFixed(1) : null;
+    return `${mdLabel(w.from).md}〜${mdLabel(w.to).md}：${w.avg != null ? fmt1(w.avg) + 'kg' : '記録なし'}${d != null ? `（前の週から${d === 0 ? '±' : d > 0 ? '+' : '−'}${fmt1(Math.abs(d))}kg）` : ''}`;
+  }).join('\n');
+}
+// 相談文に入れる体重の推移。1回の体重や昔の体重と比べず、週平均どうしで判断してもらう
+function weightTrendText() {
+  const ws = weekAvgs(4).filter((w) => w.avg != null);
+  let pace = '';
+  if (ws.length >= 2) {
+    const a = ws[Math.max(0, ws.length - 3)], b = ws[ws.length - 1];
+    const weeks = Math.round(daysBetween(a.to, b.to) / 7);
+    if (weeks > 0) { const v = (+fmt1(b.avg) - +fmt1(a.avg)) / weeks; pace = `\n→ 直近${weeks}週間の増え方：週あたり${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(2)}kg`; }
+  }
+  return `【体重の推移（週平均、古い順）】
+${weekAvgsText()}${pace}
+※体重の増え方は、この週平均どうしの変化で判断してください。始める前の体重や1日だけの体重とは比べないでください（増量を始めた最初の1〜2週間は、糖と水分などで1〜2kg増えるのが普通です）`;
 }
 // その日の食事の記録ぐあい。朝・昼・夜の3食がそろっていて、目標の半分以上あれば「ちゃんと記録できた日」とみなす
 const MAIN_SLOTS = ['breakfast', 'lunch', 'dinner'];
@@ -1851,8 +1869,6 @@ function reviewBody() {
   const sd = Object.keys(S.stretchLog || {}).filter((k) => k >= addDays(today(), -13)).length;
   const ph = reviewPhotos().filter((x) => x.cur).map((x) => `${x.pose === 'front' ? '正面' : '横'}：${x.base ? `${mdLabel(x.base.date).md} → ` : ''}${mdLabel(x.cur.date).md}`).join('、');
   return `【目標カロリーの調整】今はアプリの計算に${t.adj >= 0 ? '+' : ''}${t.adj}kcalしている
-【週平均体重（古い順）】
-${weekAvgsText()}
 ${mealWeekText(7)}
 【トレーニング】直近2週間で${wk}回・朝ストレッチ${sd}日
 【今のメニュー】
@@ -2393,7 +2409,7 @@ function profileLine() {
   const st = S.settings;
   const t = targets();
   const ph = PHASES.find((x) => x.id === st.phase).label;
-  return `【私】${st.age}歳・男性・身長${st.height}cm・体重${fmt1(t.weight)}kg（先週の平均）・${ph}。目標は細身のまま胸・肩・腕に筋肉をつけ、腹筋が見える体。\n【1日の目標】${t.kcal}kcal・P${t.p}g・F${t.f}g・C${t.c}g`;
+  return `【私】${st.age}歳・男性・身長${st.height}cm・体重${fmt1(t.weight)}kg（先週の平均）・${ph}。目標は細身のまま胸・肩・腕に筋肉をつけ、腹筋が見える体。\n【1日の目標】${t.kcal}kcal・P${t.p}g・F${t.f}g・C${t.c}g\n${weightTrendText()}`;
 }
 function mealsText(key) {
   return SLOTS.map((s) => {
