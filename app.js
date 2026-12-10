@@ -912,13 +912,13 @@ function mealInputView() {
       <span class="num sub" style="margin-left:auto;font-size:14px">${d.md}</span>
     </div>
     ${prevBtn}
+    <button data-act="openPage" data-page="quickAdd" style="display:flex;align-items:center;gap:12px;min-height:56px;padding:0 16px;border:1.5px dashed var(--dash);border-radius:16px;text-align:left">
+      <span class="acc">${IC.chat(22)}</span><span style="flex:1;font-size:15px;font-weight:700">外食・その他</span><span class="sub" style="font-size:12px">Claudeに聞く</span><span class="sub">${IC.chevR()}</span></button>
     <div style="display:flex;align-items:center;justify-content:space-between"><h2 class="sectitle">セット</h2>
       <button data-act="openMyMeals" data-back="mealInput" class="acc" style="display:flex;align-items:center;gap:4px;font-size:13px;font-weight:700;min-height:40px">${IC.pencil(16)}編集</button></div>
     <div class="mgroups" data-kind="set">${setGroups}</div>
     <h2 class="sectitle">単品</h2>
     <div class="mgroups" data-kind="food">${foodGroups}</div>
-    <button data-act="openPage" data-page="quickAdd" style="display:flex;align-items:center;gap:12px;min-height:56px;padding:0 16px;border:1.5px dashed var(--dash);border-radius:16px;text-align:left">
-      <span class="acc">${IC.chat(22)}</span><span style="flex:1;font-size:15px;font-weight:700">外食・その他</span><span class="sub" style="font-size:12px">Claudeに聞く</span><span class="sub">${IC.chevR()}</span></button>
   </div></div>
   ${mealTray(s, items)}`;
 }
