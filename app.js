@@ -56,7 +56,7 @@ let _lastView = '';
 function focusKey() {
   const el = document.activeElement;
   if (!el || !/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return null;
-  const k = ['q', 'em', 'es', 'set', 'ed', 'me', 'mx'].find((x) => el.dataset[x] != null);
+  const k = ['q', 'em', 'es', 'set', 'ed', 'me', 'mx', 'mc'].find((x) => el.dataset[x] != null);
   if (!k) return null;
   let sel = null;
   try { sel = [el.selectionStart, el.selectionEnd]; } catch (e) { /* 数値入力などは取れない */ }
@@ -1419,6 +1419,7 @@ function workoutView() {
       <button data-act="editSet" data-i="${curSet >= 0 ? curSet : ex.sets.length - 1}" style="display:flex;align-items:baseline;gap:6px;margin-top:2px;text-align:left">${exWeightHtml(ex.exId, setW(ex, ex.sets[curSet >= 0 ? curSet : ex.sets.length - 1]), ex.repMin, ex.repMax)}</button></div>
     </section>
     ${exNote(ex) ? `<p class="ex-note"><b>ポイント</b>${esc(exNote(ex))}</p>` : ''}
+    ${capOf(ex.exId) && ex.weight >= capOf(ex.exId) - 1e-9 ? `<p class="ex-note"><b>上限</b>重さは${fmtKg(capOf(ex.exId))}kgまで。ここからは回数を増やしていきます</p>` : ''}
     <section aria-label="セット" style="display:flex;flex-direction:column;gap:8px">${sets}</section>
     ${isSec(ex.exId) && curSet >= 0 && !resting ? `<button class="btn softbtn" data-act="holdStart">${IC.timer(20)}タイマーで計る（目標 ${ex.repMax ? `${ex.repMin}〜${ex.repMax}` : ex.sets[curSet].reps}秒）</button>` : ''}
     ${prevBtn}${next}
@@ -1854,6 +1855,7 @@ const REVIEW_FORMAT = () => `最後に、アプリにそのまま反映できる
 削除：メニュー名 / 種目名
 変更：メニュー名 / 種目名 / セット数 / 回数
 ポイント：種目名 / フォームなどのひとこと
+上限：種目名 / 10kg（重さの上限。届いたら回数を増やす。上限をなくすなら 0）
 ■メニュー（大きく作り直すときだけ。作り直すメニューだけ）
 【${MENUS[0] ? MENUS[0].name : '上半身A'}】
 種目名 / セット数 / 回数 / 部位 / 種類 / 重さkg / ポイント
@@ -1879,21 +1881,31 @@ ${menusText()}${r ? `\n【前回の見直し（${mdLabel(r.date).md}）で決め
 
 ${REVIEW_FORMAT()}`;
 }
-const reviewText = () => `${persona('trainer')}\n\n${profileLine()}\n\n${reviewBody()}`;
+// 体の見直しはどちらのキャラのチャットで聞いてもいいように、口調の指定は入れない
+const reviewText = () => `${profileLine()}\n\n${reviewBody()}`;
 
 // 返事から反映する内容を読み取る
 function parseReview(raw) {
   const t = normPaste(raw);
   const menus = cloneMenus(MENUS).map((m) => ({ ...m, items: menuItems(m).map((x) => [...x]) }));
   const changes = [];
+  const caps = {};
   let menuChanged = false;
   const full = parseMenuText(raw, menus);
   Object.keys(full).forEach((k) => { menus[k].items = full[k]; menuChanged = true; changes.push(`${menus[k].name}を作り直し（${full[k].length}種目）`); });
   const exLabel = (it) => `${it[1]}セット・${it[3] ? `${it[2] === it[3] ? it[3] : `${it[2]}–${it[3]}`}${ru(it[0])}` : '限界まで'}`;
   t.split(/\n/).forEach((line0) => {
-    const m = line0.trim().replace(/^[・\-•*]\s*/, '').match(/^(追加|削除|変更|ポイント)\s*[：:]\s*(.+)$/);
+    const m = line0.trim().replace(/^[・\-•*]\s*/, '').match(/^(追加|削除|変更|ポイント|上限)\s*[：:]\s*(.+)$/);
     if (!m) return;
     const cells = splitCells(m[2]);
+    if (m[1] === '上限') {
+      const id = findExByName(cells[0] || '');
+      const v = parseFloat(cells[1]);
+      if (!id || !(v >= 0) || EXERCISES[id].kind === 'bodyweight') return;
+      caps[id] = v ? snapW(id, v) : 0;
+      changes.push(v ? `${EXERCISES[id].name}：重さの上限を${fmtKg(caps[id])}kgに（届いたら回数で伸ばす）` : `${EXERCISES[id].name}：重さの上限をなくす`);
+      return;
+    }
     if (m[1] === 'ポイント') {
       const id = findExByName(cells[0] || '');
       const note = cells.slice(1).join(' / ').replace(/(\d)-(\d)/g, '$1〜$2');
@@ -1946,7 +1958,7 @@ function parseReview(raw) {
     }
   }
   if (menuChanged) menus.forEach((mm) => { if (!mm.items.length) menuChanged = false; });
-  return { menus, changes, menuChanged, kcal, points };
+  return { menus, changes, menuChanged, kcal, points, caps };
 }
 
 function reviewView() {
@@ -2170,6 +2182,7 @@ function menuEditView() {
       <div class="me-nums">
         <label><input class="num" type="number" inputmode="numeric" data-me="${i}:1" value="${it[1]}" aria-label="${esc(e.name)}のセット数"><span>セット</span></label>
         <label><input class="num" type="number" inputmode="numeric" data-me="${i}:2" value="${it[2] || ''}" placeholder="${bw ? '限界' : '0'}" aria-label="回数の下限"><span>〜</span><input class="num" type="number" inputmode="numeric" data-me="${i}:3" value="${it[3] || ''}" placeholder="${bw ? '限界' : '0'}" aria-label="回数の上限"><span>${ru(it[0])}</span></label>
+        ${bw ? '' : `<label><span>重さの上限</span><input class="num" type="number" inputmode="decimal" data-mc="${it[0]}" value="${me.caps[it[0]] || ''}" placeholder="なし" aria-label="${esc(e.name)}の重さの上限" style="width:64px"><span>kg</span></label>`}
       </div>
       <input class="me-note" data-me="${i}:4" value="${esc(it[4] || '')}" placeholder="ポイント（例：下ろすときに2〜3秒）" aria-label="${esc(e.name)}のポイント"></div>`;
   }).join('');
@@ -2270,7 +2283,7 @@ function parseMenuText(raw, menus) {
     const line = line0.trim();
     if (!line) return;
     if (/^■/.test(line)) { cur = null; return; }
-    if (/^(追加|削除|変更|ポイント)\s*[：:]/.test(line)) return;
+    if (/^(追加|削除|変更|ポイント|上限)\s*[：:]/.test(line)) return;
     const sep = /[/／｜|]/.test(line);
     const h = line.match(/【(.+?)】/) || (!sep && line.length < 30 && !/^[・\-•*]/.test(line) && line.match(/^#*\s*(.+)$/));
     if (h && findMenu(h[1]) >= 0) { cur = findMenu(h[1]); out[cur] = []; return; }
@@ -2425,7 +2438,7 @@ function totalsText(key) {
 const WEIGHT_RULE = '※重さの刻み（ジムの器具の都合）：ダンベルは片手の重さで、1〜10kgは1kg刻み、10kgより上は2kg刻み（12・14・16…）。バーベル・スミスなど両手で扱う種目は両手合計の重さで5kg刻み。マシンは2.5kg刻み。重さを提案するときはこの刻みで、ダンベルは片手の重さで書いて';
 // 今のメニュー（4つとも）
 function menusText() {
-  return WEIGHT_RULE + '\n' + MENUS.map((m) => `【${m.name}】\n` + planFor(m).map((p) => `${EXERCISES[p.exId].name} ${EXERCISES[p.exId].kind === 'bodyweight' ? bwLabel(p.weight) : fmtKg(p.weight) + 'kg' + (gripLabel(p.exId) ? `（${gripLabel(p.exId)}）` : '')} ${p.sets}×${p.repMax ? `${p.repMin}-${p.repMax}${isSec(p.exId) ? '秒' : ''}` : '限界'}${p.note ? `（ポイント：${p.note}）` : ''}`).join('\n')).join('\n');
+  return WEIGHT_RULE + '\n' + MENUS.map((m) => `【${m.name}】\n` + planFor(m).map((p) => `${EXERCISES[p.exId].name} ${EXERCISES[p.exId].kind === 'bodyweight' ? bwLabel(p.weight) : fmtKg(p.weight) + 'kg' + (gripLabel(p.exId) ? `（${gripLabel(p.exId)}）` : '')} ${p.sets}×${p.repMax ? `${p.repMin}-${p.repMax}${isSec(p.exId) ? '秒' : ''}` : '限界'}${capOf(p.exId) ? `（重さの上限${fmtKg(capOf(p.exId))}kg。ここからは回数で伸ばす）` : ''}${p.note ? `（ポイント：${p.note}）` : ''}`).join('\n')).join('\n');
 }
 // アプリの「メニューの編集」に貼り付けられる形で書いてもらう
 const MENU_FORMAT = () => `メニューを変えたほうがよければ、最後に、アプリに貼り付けられるように次の形で新しいメニューを書いて（1行に1種目。変えないメニューは書かなくてOK）。\n【${MENUS.map((m) => m.name).join('】【')}】のどれかの見出しのあとに、\n種目名 / セット数 / 回数（例 6-8。秒なら 30-45秒。自重で限界までなら「限界」）/ 部位（胸・肩・背中・腕・脚・腹筋）/ 種類（バーベル・スミス・ダンベル・マシン・自重）/ 最初の重さkg（ダンベルは片手の重さ、自重は0）/ ポイント（なければ空でOK）\n例：ベンチプレス / 3 / 6-8 / 胸 / バーベル / 55 / 肩甲骨を寄せたまま`;
@@ -2876,7 +2889,7 @@ const A = {
     const { cur, base } = photoPair();
     if (!cur) return;
     const wa = weekAvgNow();
-    const text = `${persona('trainer')}\n\n${profileLine()}\n\n体型写真（${U.pose === 'front' ? '正面' : '横'}）を送ります。${base ? `1枚目が${mdLabel(base.date).md}、2枚目が${mdLabel(cur.date).md}です。` : `${mdLabel(cur.date).md}の写真です。`}\n週平均体重：${wa != null ? fmt1(wa) + 'kg' : '—'}\n\n見た目の変化を教えて。そのうえで、トレーニングメニューと食事の調整を提案して。`;
+    const text = `${profileLine()}\n\n体型写真（${U.pose === 'front' ? '正面' : '横'}）を送ります。${base ? `1枚目が${mdLabel(base.date).md}、2枚目が${mdLabel(cur.date).md}です。` : `${mdLabel(cur.date).md}の写真です。`}\n週平均体重：${wa != null ? fmt1(wa) + 'kg' : '—'}\n\n見た目の変化を教えて。そのうえで、トレーニングメニューと食事の調整を提案して。`;
     const files = [base, cur].filter(Boolean).map((p) => new File([p.blob], `body-${p.date}-${p.pose}.jpg`, { type: 'image/jpeg' }));
     if (navigator.canShare && navigator.canShare({ files })) {
       await copyText(text);
@@ -3092,6 +3105,7 @@ const A = {
     const plan = U.review && U.review.plan;
     if (!plan) return;
     if (plan.menuChanged) saveMenuVersion(plan.menus, '体型写真から見直し');
+    applyCaps(plan.caps);
     if (plan.kcal) S.settings.kcalAdj = (Number(S.settings.kcalAdj) || 0) + plan.kcal;
     if (!S.reviews) S.reviews = [];
     const rec = { date: today(), points: plan.points, kcal: plan.kcal, changes: plan.changes };
@@ -3106,7 +3120,7 @@ const A = {
   openMenuEdit(d) {
     U.meBack = d.back || 'train';
     const ci = MENUS.indexOf(currentMenu());
-    U.menuEdit = { tab: ci >= 0 ? ci : 0, menus: cloneMenus(MENUS).map((m) => ({ ...m, items: menuItems(m).map((x) => [...x]) })), memo: '', dirty: false, add: null, open: null, pasteBox: false, pasteText: '' };
+    U.menuEdit = { caps: { ...(S.exCap || {}) }, tab: ci >= 0 ? ci : 0, menus: cloneMenus(MENUS).map((m) => ({ ...m, items: menuItems(m).map((x) => [...x]) })), memo: '', dirty: false, add: null, open: null, pasteBox: false, pasteText: '' };
     U.page = 'menuEdit'; render(); window.scrollTo(0, 0);
   },
   closeMenuEdit() {
@@ -3176,6 +3190,7 @@ const A = {
       });
     });
     saveMenuVersion(me.menus, me.memo.trim());
+    applyCaps(me.caps, true);
     me.dirty = false;
     toast(R('新しいメニューにしましたよ、先輩！ 前のメニューもちゃんと残してあります', '新しいメニューを保存しました。前のメニューも残っています'));
     U.menuEdit = null;
@@ -3192,7 +3207,9 @@ const A = {
     const sameUrl = d.same && chatUrl(d.who || a.who);
     if (sameUrl) {
       // いつものチャット：キャラ設定はもう伝わっているので、記録と質問だけを送る
-      const t = askText(a).replace(persona(a.who) + '\n\n', '');
+      // どちらのキャラのチャットに送っても口調がまざらないように、口調の指定はすべて外す
+      let t = askText(a);
+      ['meal', 'trainer'].forEach((w) => { t = t.replace(persona(w) + '\n\n', ''); });
       copyText(t);
       render();
       const photo = askNote(a);
@@ -3600,6 +3617,10 @@ function bindEvents() {
       }
     }
     if (el.dataset.rv && U.review) U.review.text = el.value;
+    if (el.dataset.mc && U.menuEdit) {
+      U.menuEdit.caps[el.dataset.mc] = Number(el.value) || 0;
+      if (!U.menuEdit.dirty) { U.menuEdit.dirty = true; const b = document.querySelector('[data-act="meSave"]'); if (b) b.disabled = false; }
+    }
     if (el.dataset.mx && U.menuEdit) {
       if (el.dataset.mx === 'paste') U.menuEdit.pasteText = el.value;
       else if (U.menuEdit.add && el.dataset.mx !== 'pick') U.menuEdit.add[el.dataset.mx] = el.value;

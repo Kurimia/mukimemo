@@ -334,12 +334,25 @@ function menuVersions() {
 }
 const currentVersion = () => menuVersions()[menuVersions().length - 1];
 // 自分で追加した種目と、今の版のメニューをアプリ全体に反映する
+// 重さの上限（例：サイドレイズは10kgまで）。上限に届いたら、重さではなく回数を増やしていく
+const capOf = (exId) => { const c = S.exCap && Number(S.exCap[exId]); return c > 0 ? c : null; };
+// 上限を保存する。replace=true は編集画面から（全部を置き換え）。0 は上限なし
+function applyCaps(caps, replace) {
+  if (!caps) return;
+  const next = replace ? {} : { ...(S.exCap || {}) };
+  Object.entries(caps).forEach(([id, v]) => { v = Number(v); if (v > 0 && EXERCISES[id]) next[id] = snapW(id, v); else delete next[id]; });
+  S.exCap = next;
+  applyMenus();
+  save();
+}
 function applyMenus() {
   Object.assign(EXERCISES, S.customEx || {});
+  if (!S.exCap) S.exCap = { side_raise: 10 };
   // 今の重さを、ジムにある重さにそろえる（例：バーベル57.5kg → 55kg）
   Object.entries(S.exState || {}).forEach(([id, st]) => {
     if (!EXERCISES[id] || EXERCISES[id].kind === 'bodyweight') return;
     if (st.weight != null) st.weight = snapW(id, st.weight);
+    if (st.weight != null && capOf(id) && st.weight > capOf(id)) st.weight = capOf(id);
     if (st.prevWeight != null) st.prevWeight = snapW(id, st.prevWeight);
   });
   MENUS.splice(0, MENUS.length, ...cloneMenus(currentVersion().menus));
@@ -444,7 +457,7 @@ function challengeFor(plan) {
     const base = p.repMax || exState(p.exId).lastReps || 8;
     const need = (w) => Math.max(1, Math.floor(30 * (best / load(w) - 1) + 1e-9) + 1);
     const tries = [p.weight];
-    if (!bw) tries.push(upW(p.exId, p.weight));
+    if (!bw && !(capOf(p.exId) && upW(p.exId, p.weight) > capOf(p.exId) + 1e-9)) tries.push(upW(p.exId, p.weight));
     tries.forEach((w, k) => {
       if (!(load(w) > 0)) return;
       const reps = Math.max(need(w), k === 0 ? base : 1);
@@ -479,6 +492,10 @@ function startWorkout() {
       // 秒の種目は、前回の秒数（なければ目標の下限）から
       const r = isSec(ex.exId) ? Math.max(ex.repMin || 0, st.lastReps || 0) || ex.repMin || 30 : st.lastReps || 8;
       ex.sets.forEach((s) => { s.reps = r; s.plan = r; });
+    } else {
+      // 上限の重さに届いている種目は、前回より1回多い回数を目標に
+      const st = exState(ex.exId);
+      if (capOf(ex.exId) && ex.weight >= capOf(ex.exId) - 1e-9 && st.capReps > (ex.repMax || 0)) ex.sets.forEach((s) => { s.reps = st.capReps; s.plan = st.capReps; });
     }
     if (ch && ex.exId === ch.exId) { const s0 = ex.sets[0]; s0.w = ch.w; s0.reps = ch.reps; s0.chal = ch.reps; }
   });
@@ -516,11 +533,21 @@ function finishWorkout() {
     const allTop = ex.sets.every((s) => s.done && s.reps >= ex.repMax && setW(ex, s) >= ex.weight - 1e-6);
     const anyLow = done.some((s) => s.reps < ex.repMin && setW(ex, s) >= ex.weight - 1e-6);
     let next = ex.weight;
-    if (allTop) { next = upW(ex.exId, ex.weight); st.low = 0; }
+    const cap = capOf(ex.exId);
+    if (allTop) {
+      const up = upW(ex.exId, ex.weight);
+      if (cap && up > cap + 1e-9) {
+        // 上限に届いている：重さはそのまま、次は今日いちばんできた回数＋1回を目指す
+        next = Math.min(ex.weight, cap);
+        st.capReps = Math.min((ex.repMax || 10) + 10, Math.max(st.capReps || 0, ...done.map((s) => s.reps)) + 1);
+      } else { next = up; st.capReps = 0; }
+      st.low = 0;
+    }
     else if (anyLow) {
       st.low = (st.low || 0) + 1;
       if (st.low >= 2) { next = downW(ex.exId, ex.weight); st.low = 0; }
     } else { st.low = 0; }
+    if (cap && next > cap) next = cap;
     st.weight = +next.toFixed(2);
   });
   const complete = a.exercises.every((ex) => ex.sets.every((s) => s.done));
