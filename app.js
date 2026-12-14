@@ -142,6 +142,8 @@ function renderBody() {
   if (U.linkAsk) h += linkAskView();
   if (U.fx) h += fxPopView();
   if (U.st) h += stretchView();
+  if (U.recap) h += recapView();
+  if (U.recapPick) h += recapPickView();
   if (U.weigh) h += weighView();
   if (U.title) h += titleView();
   if (U.toast) h += `<div class="toast" role="status">${phrase(U.toast)}</div>`;
@@ -153,10 +155,10 @@ function renderBody() {
 // 画面上部（時計・電池の表示）の色を、いま見えている画面に合わせる
 const TITLE_TOP = '#FC6CBA'; // トップ画面の絵のいちばん上の色
 function syncChrome() {
-  const c = U.title ? TITLE_TOP : (U.weigh || U.st) ? WEIGH_TOP : (getComputedStyle(document.body).getPropertyValue('--bg').trim() || '#FFFFFF');
+  const c = U.title ? TITLE_TOP : U.recap ? '#1E0A1A' : (U.weigh || U.st) ? WEIGH_TOP : (getComputedStyle(document.body).getPropertyValue('--bg').trim() || '#FFFFFF');
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.content = c;
-  document.documentElement.style.backgroundColor = U.title ? TITLE_TOP : (U.weigh || U.st) ? WEIGH_TOP : '';
+  document.documentElement.style.backgroundColor = U.title ? TITLE_TOP : U.recap ? '#1E0A1A' : (U.weigh || U.st) ? WEIGH_TOP : '';
 }
 
 // 体重のお祝いが終わったら、朝ストレッチ → 体の見直しの日なら見直しへ
@@ -179,6 +181,13 @@ function openReviewMorning() {
   S.lastReviewPrompt = today(); save();
   U.page = 'review'; U.review = null; U.reviewMorning = true;
   render(); window.scrollTo(0, 0);
+}
+// 月間リザルトのあと、朝の流れ（体重 → ストレッチ → 見直し）を続ける
+function morningContinue() {
+  if (S.weights[today()] == null && !S.active) { U.weigh = {}; U.weightDraft = null; render(); return; }
+  if (stretchDue()) { openStretch(); return; }
+  if (reviewMorningDue()) { openReviewMorning(); return; }
+  render();
 }
 // ストレッチなどを閉じたあと、朝の流れの続きがあれば進む
 function morningNext() {
@@ -1592,6 +1601,10 @@ function recordView() {
         <span style="flex:1;min-width:0;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" class="sub">${EXERCISES[id].name}</span>
         ${v.bestDate && daysBetween(v.bestDate, today()) <= 7 ? `<span class="acc">${IC.trophy(18)}</span>` : ''}
         <b class="num" style="font-size:17px">${esc(v.bestLabel)}</b></a>`).join('')}
+      <a href="#" data-act="recapPickOpen" class="row" style="border-bottom:1px solid var(--line)">
+        <span style="width:34px;height:34px;border-radius:10px;background:var(--soft);color:var(--accent);display:flex;align-items:center;justify-content:center;flex-shrink:0">${IC.trophy(20)}</span>
+        <span style="flex:1;min-width:0"><span style="display:block;font-size:15px;font-weight:700">月間リザルト</span><span class="sub" style="display:block;font-size:12px">1ヶ月の記録をふりかえって、盛大に褒める</span></span>
+        <span class="sub">${IC.chevR()}</span></a>
       <a href="#" data-act="openReview" class="row${reviewDue() ? ' rv-due' : ''}" style="border-bottom:1px solid var(--line)">
         <span style="width:34px;height:34px;border-radius:10px;background:var(--soft);color:var(--accent);display:flex;align-items:center;justify-content:center;flex-shrink:0">${IC.chat(20)}</span>
         <span style="flex:1;min-width:0"><span style="display:block;font-size:15px;font-weight:700">体の見直し</span><span class="sub" style="display:block;font-size:12px">${lastReview() ? (reviewDue() ? 'そろそろ見直しの時期です' : `前回 ${mdLabel(lastReview().date).md}・次は${mdLabel(addDays(lastReview().date, REVIEW_EVERY)).md}ごろ`) : '写真からメニューと食事を見直す'}</span></span>
@@ -2746,11 +2759,24 @@ const A = {
   },
   clearClose() { U.clear = null; render(); },
   openTitle() { U.title = { played: false }; render(); },
+  recapPickOpen() { U.recapPick = true; render(); },
+  recapPickClose() { U.recapPick = false; render(); },
+  recapOpen(d) { audioUnlock(); openRecap(d.ym, false); },
+  recapNext() { if (U.recap && U.recap.i < RC_DUR.length - 1) rcGo(U.recap.i + 1); },
+  recapPrev() { if (U.recap) rcGo(U.recap.i - 1); },
+  recapClose() {
+    clearTimeout(_rcTimer);
+    const morning = U.recap && U.recap.morning;
+    U.recap = null;
+    if (morning) morningContinue(); else render();
+  },
   closeTitle() {
     const el = document.querySelector('.title-screen');
     const daily = U.title && U.title.daily;
     U.title = null;
     if (daily) U.morningFlow = true;
+    // 新しい月になって最初に開いたときは、先月の月間リザルトから
+    if (daily && recapDue()) { if (el) el.remove(); openRecap(prevMonth(monthOf(today())), true); return; }
     // その日はじめてのときで、まだ体重を記録していなければ、体重の画面を出す（トップ画面の下に先に置いておく）
     if (daily && S.weights[today()] == null && !S.active) {
       U.weigh = {}; U.weightDraft = null;
